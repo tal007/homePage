@@ -21,7 +21,7 @@
     background-size:44px 44px;
   }
   .wrap{max-width:920px;margin:0 auto;padding:56px 22px 40px;position:relative}
-  .chart{position:absolute;top:24px;right:0;width:min(430px,72vw);opacity:.55;pointer-events:none}
+  .chart{position:absolute;top:24px;right:0;width:min(430px,72vw);opacity:0;transition:opacity .5s ease;pointer-events:none}
   header{position:relative;padding:26px 0 34px}
   .brand{display:flex;align-items:center;gap:14px}
   .mark{
@@ -62,7 +62,7 @@
     .grid{grid-template-columns:1fr}
     h1{font-size:29px}
     .card p{min-height:0}
-    .chart{opacity:.3}
+    .chart{width:min(300px,64vw)}
   }
 </style>
 </head>
@@ -191,7 +191,7 @@
       document.getElementById('klineFallback').remove();
       svg.appendChild(g);
       svg.style.opacity = '.85';
-    } catch (e) { /* 接口不可用时保留静态线 */ }
+    } catch (e) { document.getElementById('kline').style.opacity = '.55'; }
   })();
 </script>
 </body>
