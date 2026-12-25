@@ -25,10 +25,15 @@
   header{position:relative;padding:26px 0 34px}
   .brand{display:flex;align-items:center;gap:14px}
   .mark{
-    width:52px;height:52px;border-radius:14px;display:grid;place-items:center;
-    background:#171717;color:#fff;font-weight:800;font-size:19px;letter-spacing:.5px;
+    width:52px;height:52px;border-radius:14px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;
+    background:#171717;color:#fff;font-weight:800;font-size:19px;line-height:1.05;overflow:hidden;
   }
-  .mark span{color:#bdbdbd}
+  .mark .t{animation:mark-drop .7s cubic-bezier(.22,1,.36,1) both}
+  .mark .l{color:#bdbdbd;animation:mark-rise .7s cubic-bezier(.22,1,.36,1) .18s both}
+  @keyframes mark-drop{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:none}}
+  @keyframes mark-rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion:reduce){.mark .t,.mark .l{animation:none}}
   h1{font-size:34px;letter-spacing:2px;line-height:1.15}
   .domain{color:var(--muted);font-size:13px;letter-spacing:2.5px;margin-top:4px;text-transform:uppercase}
   .tagline{margin-top:22px;font-size:17px;color:#404040;line-height:1.7;max-width:560px}
@@ -74,7 +79,7 @@
 
   <header>
     <div class="brand">
-      <div class="mark">T<span>L</span></div>
+      <div class="mark"><span class="t">T</span><span class="l">L</span></div>
       <div>
         <h1>踏浪</h1>
         <div class="domain">tlstock.com</div>
