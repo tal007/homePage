@@ -62,11 +62,13 @@
 </head>
 <body>
 <div class="wrap">
-  <svg class="chart" viewBox="0 0 430 150" fill="none" aria-hidden="true">
-    <polyline points="0,128 45,116 82,122 120,94 158,104 196,72 234,84 272,52 310,63 350,34 392,44 430,16"
-      stroke="#171717" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-    <polyline points="0,138 60,130 120,118 180,108 240,92 300,80 360,62 430,48"
-      stroke="#a3a3a3" stroke-width="1.6" stroke-dasharray="5 6" stroke-linejoin="round"/>
+  <svg class="chart" id="kline" viewBox="0 0 430 150" fill="none" aria-hidden="true">
+    <g id="klineFallback">
+      <polyline points="0,128 45,116 82,122 120,94 158,104 196,72 234,84 272,52 310,63 350,34 392,44 430,16"
+        stroke="#171717" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+      <polyline points="0,138 60,130 120,118 180,108 240,92 300,80 360,62 430,48"
+        stroke="#a3a3a3" stroke-width="1.6" stroke-dasharray="5 6" stroke-linejoin="round"/>
+    </g>
   </svg>
 
   <header>
@@ -126,6 +128,65 @@
   document.getElementById('today').textContent =
     now.toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'});
   document.getElementById('year').textContent = now.getFullYear();
+
+  // 上证指数近60日日K：浏览器直接拉东财公开接口绘制，失败则保留静态走势线
+  (async () => {
+    try {
+      const url = 'https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=1.000001&klt=101&fqt=1&lmt=80&end=20500101&fields1=f1&fields2=f51,f52,f53,f54,f55';
+      const res = await fetch(url);
+      const json = await res.json();
+      const rows = (json.data && json.data.klines || []).map(s => {
+        const [date, open, close, high, low] = s.split(',');
+        return { date, open: +open, close: +close, high: +high, low: +low };
+      }).filter(r => r.close > 0);
+      if (rows.length < 30) return;
+      const view = rows.slice(-60);
+      const W = 430, H = 150, padT = 14, padB = 6;
+      const hi = Math.max(...view.map(r => r.high));
+      const lo = Math.min(...view.map(r => r.low));
+      const y = v => padT + (hi - v) / (hi - lo) * (H - padT - padB);
+      const step = W / view.length, bw = Math.max(2, step * 0.62);
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.getElementById('kline');
+      const g = document.createElementNS(NS, 'g');
+      view.forEach((r, i) => {
+        const cx = step * i + step / 2;
+        const color = r.close >= r.open ? '#d92d20' : '#12805c';
+        const wick = document.createElementNS(NS, 'line');
+        wick.setAttribute('x1', cx); wick.setAttribute('x2', cx);
+        wick.setAttribute('y1', y(r.high)); wick.setAttribute('y2', y(r.low));
+        wick.setAttribute('stroke', color); wick.setAttribute('stroke-width', '1');
+        g.appendChild(wick);
+        const body = document.createElementNS(NS, 'rect');
+        body.setAttribute('x', cx - bw / 2); body.setAttribute('width', bw);
+        body.setAttribute('y', y(Math.max(r.open, r.close)));
+        body.setAttribute('height', Math.max(1, Math.abs(y(r.open) - y(r.close))));
+        body.setAttribute('fill', color);
+        g.appendChild(body);
+      });
+      // MA20 灰虚线
+      const closes = rows.map(r => r.close);
+      const maPts = view.map((r, i) => {
+        const idx = rows.length - view.length + i;
+        const seg = closes.slice(idx - 19, idx + 1);
+        const ma = seg.reduce((a, b) => a + b, 0) / seg.length;
+        return (step * i + step / 2).toFixed(1) + ',' + y(ma).toFixed(1);
+      }).join(' ');
+      const ma = document.createElementNS(NS, 'polyline');
+      ma.setAttribute('points', maPts);
+      ma.setAttribute('stroke', '#737373'); ma.setAttribute('stroke-width', '1.4');
+      ma.setAttribute('stroke-dasharray', '5 5'); ma.setAttribute('fill', 'none');
+      g.appendChild(ma);
+      const label = document.createElementNS(NS, 'text');
+      label.setAttribute('x', 2); label.setAttribute('y', 10);
+      label.setAttribute('font-size', '10'); label.setAttribute('fill', '#a3a3a3');
+      label.textContent = '上证指数 · 近60日';
+      g.appendChild(label);
+      document.getElementById('klineFallback').remove();
+      svg.appendChild(g);
+      svg.style.opacity = '.85';
+    } catch (e) { /* 接口不可用时保留静态线 */ }
+  })();
 </script>
 </body>
 </html>
