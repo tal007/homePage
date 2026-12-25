@@ -135,16 +135,16 @@
     now.toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'});
   document.getElementById('year').textContent = now.getFullYear();
 
-  // 上证指数近60日日K：浏览器直接拉东财公开接口绘制，失败则保留静态走势线
+  // 上证指数近60日日K：浏览器直接拉腾讯行情公开接口绘制，失败则保留静态走势线
   (async () => {
     try {
-      const url = 'https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=1.000001&klt=101&fqt=1&lmt=80&end=20500101&fields1=f1&fields2=f51,f52,f53,f54,f55';
+      const url = 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,,,80,qfq';
       const res = await fetch(url);
       const json = await res.json();
-      const rows = (json.data && json.data.klines || []).map(s => {
-        const [date, open, close, high, low] = s.split(',');
-        return { date, open: +open, close: +close, high: +high, low: +low };
-      }).filter(r => r.close > 0);
+      const node = json.data && json.data.sh000001 || {};
+      const rows = (node.day || node.qfqday || []).map(a => ({
+        date: a[0], open: +a[1], close: +a[2], high: +a[3], low: +a[4]
+      })).filter(r => r.close > 0);
       if (rows.length < 30) return;
       const view = rows.slice(-60);
       const W = 430, H = 150, padT = 14, padB = 6;
