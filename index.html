@@ -84,48 +84,64 @@
     </div>
   </header>
 
-  <section class="section">
-    <h2>工具</h2>
-    <div class="grid">
-      <a class="card" href="https://auction.tlstock.com">
-        <div class="top"><h3>龙头竞价量化</h3><span class="pill on">已上线</span></div>
-        <p>集合竞价七因子评分与核心池，每天 9:26 固定竞价快照，可查历史日期。</p>
-        <div class="url"><span>auction.tlstock.com</span><span class="arrow">→</span></div>
-      </a>
-      <a class="card disabled" href="https://recap.tlstock.com">
-        <div class="top"><h3>每日复盘</h3><span class="pill">筹备中</span></div>
-        <p>连板天梯、重点题材与公式选股。先在 Notion 里跑稳，再决定要不要上网页。</p>
-        <div class="url"><span>recap.tlstock.com</span><span class="arrow">→</span></div>
-      </a>
-    </div>
-  </section>
-
-  <section class="section">
-    <h2>阅读与项目</h2>
-    <div class="grid">
-      <a class="card" href="https://chan.tlstock.com">
-        <div class="top"><h3>缠中说禅</h3><span class="pill">部署中</span></div>
-        <p>缠论原文与推荐阅读整理，慢慢看，不赶进度。</p>
-        <div class="url"><span>chan.tlstock.com</span><span class="arrow">→</span></div>
-      </a>
-      <a class="card" href="https://github.com/tal007">
-        <div class="top"><h3>GitHub</h3><span class="pill on">tal007</span></div>
-        <p>自己写的小工具和项目都在这里，包括这个主页。</p>
-        <div class="url"><span>github.com/tal007</span><span class="arrow">→</span></div>
-      </a>
-    </div>
-  </section>
+  <main id="routes"></main>
 
   <footer>
     <span>© <span id="year"></span> 踏浪 · TLSTOCK</span>
     <span>个人记录与工具，不构成投资建议</span>
   </footer>
 </div>
+<script src="./routes.js"></script>
 <script>
   const now = new Date();
   document.getElementById('today').textContent =
     now.toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'});
   document.getElementById('year').textContent = now.getFullYear();
+
+  (function renderRoutes() {
+    const root = document.getElementById('routes');
+    const sections = window.SITE_ROUTES;
+    if (!root || !Array.isArray(sections)) return;
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text != null) node.textContent = text;
+      return node;
+    }
+
+    sections.forEach(function (section) {
+      const sectionEl = el('section', 'section');
+      sectionEl.appendChild(el('h2', null, section.section || ''));
+      const grid = el('div', 'grid');
+
+      (section.items || []).forEach(function (item) {
+        const card = el('a', item.disabled ? 'card disabled' : 'card');
+        card.href = item.url || '#';
+        if (item.disabled) card.setAttribute('aria-disabled', 'true');
+
+        const top = el('div', 'top');
+        top.appendChild(el('h3', null, item.title || ''));
+        if (item.badge) {
+          top.appendChild(el('span', item.badgeOn ? 'pill on' : 'pill', item.badge));
+        }
+        card.appendChild(top);
+
+        card.appendChild(el('p', null, item.desc || ''));
+
+        const urlRow = el('div', 'url');
+        const url = item.url || '';
+        urlRow.appendChild(el('span', null, item.urlText || url.replace(/^https?:\/\//, '')));
+        urlRow.appendChild(el('span', 'arrow', '→'));
+        card.appendChild(urlRow);
+
+        grid.appendChild(card);
+      });
+
+      sectionEl.appendChild(grid);
+      root.appendChild(sectionEl);
+    });
+  })();
 </script>
 </body>
 </html>
