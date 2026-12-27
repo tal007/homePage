@@ -33,6 +33,14 @@ window.SITE_ROUTES = [
         url: 'https://recap.tlstock.com',
         urlText: 'recap.tlstock.com',
         disabled: true
+      },
+      {
+        title: '实时财经快讯',
+        badge: '已上线',
+        badgeOn: true,
+        desc: '三路 7×24 实时快讯，重要标红，60 秒自动轮询，每日归档。',
+        url: 'https://news.tlstock.com',
+        urlText: 'news.tlstock.com'
       }
     ]
   },
