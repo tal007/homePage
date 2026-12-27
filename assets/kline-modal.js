@@ -59,12 +59,13 @@
     '.k-modal-count{color:#737373;font-size:12px;font-variant-numeric:tabular-nums;background:#f4f4f1;border-radius:999px;padding:1px 8px;line-height:1.5;white-space:nowrap}',
     '.k-modal-close{grid-column:3;justify-self:end;margin-left:0;flex:0 0 auto;width:32px;height:32px;border:1px solid #cfcfc9;border-radius:999px;background:#fff;color:#737373;font-size:17px;line-height:1;cursor:pointer}',
     '.k-modal-close:hover{color:#171717;border-color:#171717}',
-    '@media (max-width:640px){.k-modal-card{width:96vw;max-height:94vh;padding:12px 12px 10px;border-radius:14px}.k-modal-head{grid-template-columns:minmax(24px,1fr) auto minmax(24px,1fr);gap:4px}.k-modal-nav{gap:5px}.k-nav-btn{width:28px;height:28px;font-size:16px}.k-modal-title{font-size:16px}.k-modal-code{font-size:11px}.k-modal-count{font-size:11px;padding:0 6px}.k-modal-close{width:28px;height:28px;font-size:14px}.k-modal-tabs{flex-wrap:nowrap;overflow-x:auto;margin-top:8px;padding-bottom:6px;scrollbar-width:none}.k-tab{flex:0 0 auto;font-size:12px;padding:4px 10px}.k-modal-readout{font-size:12px;white-space:normal}.k-modal-legend{font-size:11.5px;white-space:normal}.k-chart-wrap{overflow-x:hidden}.big-k{min-width:0;width:100%}}',
+    '@media (max-width:640px){.k-modal-card{width:96vw;max-height:94vh;padding:12px 12px 10px;border-radius:14px}.k-modal-head{grid-template-columns:minmax(24px,1fr) auto minmax(24px,1fr);gap:4px}.k-modal-nav{gap:5px}.k-nav-btn{width:28px;height:28px;font-size:16px}.k-modal-title{font-size:16px}.k-modal-code{font-size:11px}.k-modal-count{font-size:11px;padding:0 6px}.k-modal-close{width:28px;height:28px;font-size:14px}.k-modal-tabs{flex-wrap:nowrap;overflow-x:auto;margin-top:8px;padding-bottom:6px;scrollbar-width:none}.k-tab{flex:0 0 auto;font-size:12px;padding:4px 10px}.k-modal-readout{font-size:11.5px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap;column-gap:2px}.k-modal-readout .v{font-size:11.5px}.k-modal-legend{font-size:11px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap}.k-modal-legend b{margin-right:8px;white-space:nowrap}.k-chart-wrap{overflow-x:hidden}.big-k{min-width:0;width:100%}}',
     '.k-modal-tabs{display:flex;gap:4px;flex-wrap:wrap;margin-top:12px;border-bottom:1px solid #e2e2de;padding-bottom:8px}',
     '.k-tab{border:1px solid transparent;background:transparent;color:#737373;font-size:13px;font-weight:600;padding:5px 12px;border-radius:999px;cursor:pointer;font-family:inherit}',
     '.k-tab:hover{color:#171717;background:#f4f4f1}',
     '.k-tab.on{background:#171717;color:#fff}',
     '.k-modal-readout{font-size:13.5px;color:#262626;margin-top:10px;min-height:20px;line-height:1.5;white-space:nowrap;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;font-variant-numeric:tabular-nums}',
+    '.k-rv{white-space:nowrap}',
     '.k-modal-readout .lbl{color:#a3a3a3;font-size:12px;margin:0 3px 0 10px}',
     '.k-modal-readout .lbl:first-child{margin-left:0}',
     '.k-modal-readout .v{font-family:monospace;font-size:13px;color:#262626}',
@@ -125,7 +126,7 @@
     return Math.round(y) + '元';
   }
   function rv(lbl, val, cls) {
-    return '<span class="lbl">' + lbl + '</span><span class="v' + (cls ? ' ' + cls : '') + '">' + val + '</span>';
+    return '<span class="k-rv"><span class="lbl">' + lbl + '</span><span class="v' + (cls ? ' ' + cls : '') + '">' + val + '</span></span>';
   }
   function lg(color, name, val) {
     return '<b style="color:' + color + '"><i class="k-dot" style="background:' + color + '"></i>' + name + ' ' + val + '</b>';
@@ -457,7 +458,8 @@
   /* ---------- K-line chart (candles + MA5/20/60/250 + VOL + MACD) ---------- */
   function drawKline(svg, rows, period) {
     while (svg.firstChild) svg.removeChild(svg.firstChild);
-    var viewLen = period === 'month' ? 60 : 90;
+    /* 日/周/月K 只展示最近60根（数据拉更多仅为算均线）；分钟K保持90根 */
+    var viewLen = (period === 'day' || period === 'week' || period === 'month') ? 60 : 90;
     var view = rows.slice(-viewLen), off = rows.length - view.length, n = view.length;
     var closes = rows.map(function (r) { return r.close; });
     var ma5 = maStrict(closes, 5), ma20 = maStrict(closes, 20), ma60 = maStrict(closes, 60), ma250 = maStrict(closes, 250);
@@ -465,7 +467,8 @@
 
     var hi = -Infinity, lo = Infinity;
     view.forEach(function (r) { if (r.high > hi) hi = r.high; if (r.low < lo) lo = r.low; });
-    [ma5, ma20, ma60, ma250].forEach(function (s) {
+    /* 纵轴只按K线+MA5/20/60算，MA250不纳入，避免年线远离价格时把K线压扁（图例数值保留，线超出主图区裁剪） */
+    [ma5, ma20, ma60].forEach(function (s) {
       for (var i = off; i < rows.length; i++) {
         var v = s[i];
         if (v != null) { if (v > hi) hi = v; if (v < lo) lo = v; }
@@ -501,12 +504,17 @@
       {s: ma60, c: '#7c3aed', w: 1.4, dash: null},
       {s: ma250, c: '#737373', w: 1.7, dash: '6 4'}
     ];
+    var clipId = 'k-main-clip-' + Math.random().toString(36).slice(2, 8);
+    var defs = svgEl(svg, 'defs', {});
+    var clip = svgEl(defs, 'clipPath', {id: clipId});
+    svgEl(clip, 'rect', {x: PL, y: K_MAIN.t, width: PR - PL, height: K_MAIN.b - K_MAIN.t});
+    var maGroup = svgEl(svg, 'g', {'clip-path': 'url(#' + clipId + ')'});
     maDefs.forEach(function (d) {
       var pd = seriesPath(d.s, off, n, cx, y);
       if (!pd) return;
       var attrs = {d: pd, fill: 'none', stroke: d.c, 'stroke-width': d.w, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'};
       if (d.dash) attrs['stroke-dasharray'] = d.dash;
-      svgEl(svg, 'path', attrs);
+      svgEl(maGroup, 'path', attrs);
     });
 
     /* VOL subchart */
