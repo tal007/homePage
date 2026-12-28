@@ -355,21 +355,24 @@
     var mins = (+t.slice(0, 2)) * 60 + (+t.slice(2, 4));
     return mins <= 690 ? mins - 570 : 120 + (mins - 780);
   }
-  async function fetchIntraday(code) {
+  async function fetchIntraday(code, wantDate) {
     var pres = prefixList(code);
     for (var i = 0; i < pres.length; i++) {
-      var res = await fetchIntradaySym(pres[i] + code);
+      var res = await fetchIntradaySym(pres[i] + code, wantDate);
       if (res) return res;
     }
     return null;
   }
-  async function fetchIntradaySym(sym) {
+  async function fetchIntradaySym(sym, wantDate) {
     try {
       var r = await fetch('https://web.ifzq.gtimg.cn/appstock/app/day/query?code=' + sym);
       var j = await r.json();
       var node = (j.data && j.data[sym]) || {};
       var days = node.data || [];
-      var first = days[0] || null;
+      /* 腾讯分时接口返回近5个交易日，双击K线时按日期选对应日；查不到回退最新日并标记 */
+      var di = 0;
+      if (wantDate) { for (var q = 0; q < days.length; q++) { if (String(days[q].date || '') === wantDate) { di = q; break; } } }
+      var first = days[di] || null;
       if (!first) return null;
       var rows = [];
       (first.data || []).forEach(function (s) {
@@ -382,8 +385,8 @@
       if (!rows.length) return null;
       var preClose = +(first.prec || 0);
       if (!(preClose > 0)) preClose = +(node.qt && node.qt[sym] && node.qt[sym][4]) || 0;
-      if (!(preClose > 0) && days[1] && days[1].data && days[1].data.length) {
-        preClose = +(String(days[1].data[days[1].data.length - 1]).split(/\s+/)[1]) || 0;
+      if (!(preClose > 0) && days[di + 1] && days[di + 1].data && days[di + 1].data.length) {
+        preClose = +(String(days[di + 1].data[days[di + 1].data.length - 1]).split(/\s+/)[1]) || 0;
       }
       if (!(preClose > 0)) preClose = rows[0].price;
       var out = [];
@@ -397,7 +400,7 @@
       });
       var ds = String(first.date || '');
       return {
-        kind: 'intra', rows: out, preClose: preClose, date: ds,
+        kind: 'intra', rows: out, preClose: preClose, date: ds, wantDate: wantDate || '', fallback: !!(wantDate && ds !== wantDate),
         shortDate: ds.length === 8 ? ds.slice(4, 6) + '-' + ds.slice(6, 8) : ds
       };
     } catch (e) { return null; }
@@ -415,8 +418,8 @@
     return best;
   }
 
-  async function loadPeriodData(code, period) {
-    if (period === 'intra') return fetchIntraday(code);
+  async function loadPeriodData(code, period, intraDate) {
+    if (period === 'intra') return fetchIntraday(code, intraDate);
     var rows = [];
     if (period === 'day') {
       rows = await pickKline([
@@ -444,10 +447,10 @@
     return {kind: 'k', rows: rows};
   }
 
-  function fetchPeriod(code, period) {
-    var key = code + '|' + period;
+  function fetchPeriod(code, period, intraDate) {
+    var key = code + '|' + period + (period === 'intra' && intraDate ? '|' + intraDate : '');
     if (bigCache[key]) return bigCache[key];
-    var p = loadPeriodData(code, period).then(function (d) {
+    var p = loadPeriodData(code, period, intraDate).then(function (d) {
       if (!d) delete bigCache[key];
       return d;
     }).catch(function () { delete bigCache[key]; return null; });
@@ -590,7 +593,11 @@
       showBar(i); cross(i);
     }
     showBar(n - 1);
-    return {hover: hover, leave: leave};
+    return {hover: hover, leave: leave, barDateAt: function (px) {
+      if (px < PL || px > PR) return '';
+      var i = Math.max(0, Math.min(n - 1, Math.floor((px - PL) / step)));
+      return String(view[i].date || '').replace(/[^0-9]/g, '').slice(0, 8);
+    }};
   }
 
   /* ---------- 分时 chart (price + avg + prev close + volume) ---------- */
@@ -664,7 +671,7 @@
       var r = rows[i];
       var pct = pre > 0 ? (r.price - pre) / pre * 100 : 0;
       var pcls = pct >= 0 ? 'up' : 'dn';
-      readoutEl.innerHTML = rv('时间', esc(data.shortDate + ' ' + fmtT(r.t))) + rv('价', f2(r.price), pcls) +
+      readoutEl.innerHTML = (data.fallback ? '<span class="lbl">该日分时不可查（仅近5个交易日），显示最新交易日</span> ' : '') + rv('时间', esc(data.shortDate + ' ' + fmtT(r.t))) + rv('价', f2(r.price), pcls) +
         rv('涨跌', signPct(pct), pcls) + rv('均价', f2(r.avg), r.avg >= pre ? 'up' : 'dn') +
         rv('量', fmtVol(r.vol)) + rv('额', fmtAmt(r.amt));
       legendEl.innerHTML = lg('#2563eb', '价格', f2(r.price)) + lg('#e8a13a', '均价', f2(r.avg)) + lg('#9a9a9a', '昨收', f2(pre));
@@ -741,16 +748,17 @@
     loadPeriod(s.code, state.period || 'day');
   }
 
-  async function loadPeriod(code, period) {
+  async function loadPeriod(code, period, intraDate) {
     var seq = ++loadSeq;
     chartApi = null;
     loadingPeriod = period;
     state.period = period;
+    state.intraDate = period === 'intra' ? (intraDate || '') : '';
     setActiveTab(period);
     readoutEl.innerHTML = '<span class="lbl">加载中…</span>';
     legendEl.innerHTML = '';
     while (bigSvg.firstChild) bigSvg.removeChild(bigSvg.firstChild);
-    var data = await fetchPeriod(code, period);
+    var data = await fetchPeriod(code, period, intraDate);
     if (seq !== loadSeq || !isOpen()) return;
     loadingPeriod = '';
     if (!data || (data.kind === 'intra' ? !(data.rows && data.rows.length) : !(data.rows && data.rows.length >= 5))) {
@@ -806,7 +814,7 @@
       '<div class="k-modal-readout"></div>' +
       '<div class="k-modal-legend"></div>' +
       '<div class="k-chart-wrap"><svg class="big-k" viewBox="0 0 960 600" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg></div>' +
-      '<div class="k-modal-note">分时：腾讯（最新交易日 1 分钟） · 1–60分：新浪（不复权） · 日/周/月K：腾讯 / 东方财富，日K再兜底新浪（前复权） · 移动鼠标或手指拖动查看对应时点</div>' +
+      '<div class="k-modal-note">分时：腾讯（近5个交易日 1 分钟，双击日/周/月K看该日分时） · 1–60分：新浪（不复权） · 日/周/月K：腾讯 / 东方财富，日K再兜底新浪（前复权） · 移动鼠标或手指拖动查看对应时点</div>' +
       '</div>';
     (document.body || document.documentElement).appendChild(modal);
 
@@ -832,7 +840,7 @@
         if (!state.code) return;
         var p = b.dataset.period;
         /* 当前周期已加载/加载中不重复请求；上次加载失败时再点当前标签即重试 */
-        if (p === state.period && (chartApi || loadingPeriod === p)) return;
+        if (p === state.period && !(p === 'intra' && state.intraDate) && (chartApi || loadingPeriod === p)) return;
         loadPeriod(state.code, p);
       });
     });
@@ -848,6 +856,22 @@
         if (e.cancelable) e.preventDefault();
       }
     }, {passive: false});
+    /* 双击K线 → 该日分时（周/月K取其对应日）；手机双击同理 */
+    function openIntraAt(clientX) {
+      if (!chartApi || !chartApi.barDateAt || !state.code) return;
+      if (state.period !== 'day' && state.period !== 'week' && state.period !== 'month') return;
+      var d = chartApi.barDateAt(svgXOfEvent(clientX));
+      if (d && d.length === 8) loadPeriod(state.code, 'intra', d);
+    }
+    bigSvg.addEventListener('dblclick', function (e) { openIntraAt(e.clientX); });
+    var lastTap = 0, lastTapX = 0;
+    bigSvg.addEventListener('touchend', function (e) {
+      var t = e.changedTouches && e.changedTouches[0];
+      if (!t) return;
+      var now = Date.now();
+      if (now - lastTap < 350 && Math.abs(t.clientX - lastTapX) < 40) { lastTap = 0; openIntraAt(t.clientX); }
+      else { lastTap = now; lastTapX = t.clientX; }
+    }, {passive: true});
   }
 
   function openModal(opts) {
