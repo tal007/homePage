@@ -77,11 +77,6 @@
     '.k-modal-legend{font-size:12.5px;color:#737373;margin-top:3px;min-height:18px;line-height:1.5;white-space:nowrap;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;font-variant-numeric:tabular-nums}',
     '.k-modal-legend b{font-weight:600;margin-right:12px}',
     '.k-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px;vertical-align:0}',
-    '.k-cyq-sep{display:inline-block;align-self:center;width:1px;height:16px;background:#e2e2de;margin:0 2px 0 auto}',
-    '.k-cyq-btn{flex:0 0 auto;border:1px dashed #a3a3a3;background:#fff;color:#525252;font-size:13px;font-weight:600;padding:4px 11px;border-radius:999px;cursor:pointer;font-family:inherit}',
-    '.k-cyq-btn:hover:not(:disabled){border-color:#171717;color:#171717}',
-    '.k-cyq-btn.on{background:#171717;border-color:#171717;border-style:solid;color:#fff}',
-    '.k-cyq-btn:disabled{opacity:.35;cursor:default}',
     '.k-modal-cyq{display:none;font-size:12.5px;color:#262626;margin-top:2px;line-height:1.5;white-space:nowrap;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;font-variant-numeric:tabular-nums}',
     '.k-modal-cyq.show{display:block}',
     '.k-modal-cyq .lbl{color:#a3a3a3;font-size:12px;margin:0 3px 0 10px}',
@@ -95,7 +90,7 @@
     '.k-modal-note{color:#a3a3a3;font-size:12px;margin-top:2px;line-height:1.6}',
     '.k-modal-card::-webkit-scrollbar,.k-modal-readout::-webkit-scrollbar,.k-modal-legend::-webkit-scrollbar,.k-modal-cyq::-webkit-scrollbar,.k-chart-wrap::-webkit-scrollbar{display:none;width:0;height:0}',
     /* 手机端覆盖必须放在所有默认规则之后，否则同优先级会被后面的 .k-chart-wrap / .big-k 等默认样式覆盖 */
-    '@media (max-width:640px){.k-modal-card{width:96vw;max-height:94vh;padding:12px 12px 10px;border-radius:14px}.k-modal-head{grid-template-columns:minmax(24px,1fr) auto minmax(24px,1fr);gap:4px}.k-modal-nav{gap:5px}.k-nav-btn{width:28px;height:28px;font-size:16px}.k-modal-title{font-size:16px}.k-modal-code{font-size:11px}.k-modal-count{font-size:11px;padding:0 6px}.k-modal-close{width:28px;height:28px;font-size:14px}.k-modal-tabs{flex-wrap:nowrap;overflow-x:auto;margin-top:8px;padding-bottom:6px;scrollbar-width:none}.k-tab{flex:0 0 auto;font-size:12px;padding:4px 10px}.k-cyq-sep{margin-left:4px}.k-cyq-btn{font-size:12px;padding:4px 10px}.k-modal-readout{font-size:11.5px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap;column-gap:2px}.k-modal-readout .v{font-size:11.5px}.k-modal-legend{font-size:11px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap}.k-modal-legend b{margin-right:8px;white-space:nowrap}.k-modal-cyq{font-size:11px;white-space:normal}.k-modal-cyq .v{font-size:11.5px}.k-modal-cyq .lbl{font-size:11px}.k-chart-wrap{overflow-x:hidden}.big-k{min-width:0;width:100%}}'
+    '@media (max-width:640px){.k-modal-card{width:96vw;max-height:94vh;padding:12px 12px 10px;border-radius:14px}.k-modal-head{grid-template-columns:minmax(24px,1fr) auto minmax(24px,1fr);gap:4px}.k-modal-nav{gap:5px}.k-nav-btn{width:28px;height:28px;font-size:16px}.k-modal-title{font-size:16px}.k-modal-code{font-size:11px}.k-modal-count{font-size:11px;padding:0 6px}.k-modal-close{width:28px;height:28px;font-size:14px}.k-modal-tabs{flex-wrap:nowrap;overflow-x:auto;margin-top:8px;padding-bottom:6px;scrollbar-width:none}.k-tab{flex:0 0 auto;font-size:12px;padding:4px 10px}.k-modal-readout{font-size:11.5px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap;column-gap:2px}.k-modal-readout .v{font-size:11.5px}.k-modal-legend{font-size:11px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap}.k-modal-legend b{margin-right:8px;white-space:nowrap}.k-modal-cyq{font-size:11px;white-space:normal}.k-modal-cyq .v{font-size:11.5px}.k-modal-cyq .lbl{font-size:11px}.k-chart-wrap{overflow-x:hidden}.big-k{min-width:0;width:100%}}'
   ].join('\n');
 
   /* ---------- 图表常量 ---------- */
@@ -106,10 +101,10 @@
 
   /* ---------- 弹窗 DOM 引用（首次 open 时创建） ---------- */
   var modal = null, modalCard = null, modalTitle = null, modalCode = null, modalCount = null;
-  var navPrev = null, navNext = null, readoutEl = null, legendEl = null, cyqInfoEl = null, bigSvg = null, tabEls = [], cyqBtn = null;
+  var navPrev = null, navNext = null, readoutEl = null, legendEl = null, cyqInfoEl = null, bigSvg = null, tabEls = [];
 
   /* ---------- 弹窗状态 ---------- */
-  var state = {name: '', code: '', period: 'day', list: [], index: -1, cyqOn: false, rows: null, intra: null};
+  var state = {name: '', code: '', period: 'day', list: [], index: -1, rows: null, intra: null};
   var loadSeq = 0;
   var chartApi = null;
   var loadingPeriod = '';
@@ -939,15 +934,6 @@
       '<span class="k-rv"><span class="lbl">90%集中</span><span class="v">' + (res.concentration90 * 100).toFixed(1) + '%</span><span class="lbl" style="margin-left:4px">' + res.cost90Low.toFixed(2) + '–' + res.cost90High.toFixed(2) + '</span></span>';
   }
 
-  function updateCyqBtn() {
-    if (!cyqBtn) return;
-    var day = state.period === 'day';
-    cyqBtn.disabled = !day;
-    cyqBtn.classList.toggle('on', !!(state.cyqOn && day));
-    cyqBtn.setAttribute('aria-pressed', (state.cyqOn && day) ? 'true' : 'false');
-    cyqBtn.title = day ? '显示/隐藏筹码峰（东方财富日K+换手率本地推演）' : '筹码峰仅在日K周期可用';
-  }
-
   /* 把东财换手率按日期对齐到当前 K 线 rows；覆盖率不足视为不可用 */
   function alignCyqTurns(rows, map) {
     if (!rows || !map || !rows.length) return null;
@@ -972,11 +958,11 @@
       cyqLoading[code] = false;
       if (map) cyqMaps[code] = map;
       else cyqFailed[code] = true;
-      if (isOpen() && state.code === code && state.cyqOn && state.period === 'day' && state.rows) redrawCurrentChart();
+      if (isOpen() && state.code === code && state.period === 'day' && state.rows) redrawCurrentChart();
     });
   }
 
-  /* 按当前 state 重绘主图（含筹码峰开关 / 数据到达后） */
+  /* 按当前 state 重绘主图（日K 默认带筹码峰；筹码数据到达后也走这里） */
   function redrawCurrentChart() {
     if (!isOpen()) return;
     if (state.period === 'intra') {
@@ -986,7 +972,7 @@
     }
     if (!state.rows) return;
     var cyq = null;
-    if (state.cyqOn && state.period === 'day') {
+    if (state.period === 'day') {
       var code = state.code;
       var map = cyqMaps[code];
       if (map) {
@@ -995,6 +981,7 @@
       } else if (cyqFailed[code]) {
         cyq = {msg: '筹码数据暂不可用（需东财换手率）'};
       } else {
+        /* 先画好K线，再异步拉东财换手率，到达后重绘画上筹码峰 */
         requestCyq(code);
         cyq = {msg: '筹码计算中…'};
       }
@@ -1002,7 +989,6 @@
       hideCyqInfo();
     }
     chartApi = drawKline(bigSvg, state.rows, state.period, cyq);
-    updateCyqBtn();
   }
 
   /* ---------- 弹窗 DOM / 事件 ---------- */
@@ -1062,7 +1048,6 @@
     state.rows = null;
     state.intra = null;
     setActiveTab(period);
-    updateCyqBtn();
     hideCyqInfo();
     readoutEl.innerHTML = '<span class="lbl">加载中…</span>';
     legendEl.innerHTML = '';
@@ -1128,14 +1113,12 @@
       '<button class="k-modal-close" type="button" aria-label="关闭">&times;</button></div>' +
       '<div class="k-modal-tabs" role="tablist">' +
       PERIODS.map(function (p) { return '<button class="k-tab" type="button" role="tab" data-period="' + p.id + '">' + p.label + '</button>'; }).join('') +
-      '<span class="k-cyq-sep" aria-hidden="true"></span>' +
-      '<button class="k-cyq-btn" type="button" aria-pressed="false" title="显示/隐藏筹码峰（东方财富日K+换手率本地推演）">筹码</button>' +
       '</div>' +
       '<div class="k-modal-readout"></div>' +
       '<div class="k-modal-legend"></div>' +
       '<div class="k-modal-cyq"></div>' +
       '<div class="k-chart-wrap"><svg class="big-k" viewBox="0 0 960 600" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg></div>' +
-      '<div class="k-modal-note">分时：腾讯（近5个交易日 1 分钟，双击日/周/月K看该日分时） · 1–60分：新浪（不复权） · 日/周/月K：腾讯 / 东方财富，日K再兜底新浪（前复权） · 移动鼠标或手指拖动查看对应时点 · 筹码：东方财富日K+换手率本地推演（120日窗口）</div>' +
+      '<div class="k-modal-note">分时：腾讯（近5个交易日 1 分钟，双击日/周/月K看该日分时） · 1–60分：新浪（不复权） · 日/周/月K：腾讯 / 东方财富，日K再兜底新浪（前复权） · 移动鼠标或手指拖动查看对应时点 · 日K筹码峰：东方财富日K+换手率本地推演（120日窗口）</div>' +
       '</div>';
     (document.body || document.documentElement).appendChild(modal);
 
@@ -1148,7 +1131,6 @@
     readoutEl = modal.querySelector('.k-modal-readout');
     legendEl = modal.querySelector('.k-modal-legend');
     cyqInfoEl = modal.querySelector('.k-modal-cyq');
-    cyqBtn = modal.querySelector('.k-cyq-btn');
     bigSvg = modal.querySelector('.big-k');
     tabEls = Array.prototype.slice.call(modal.querySelectorAll('.k-tab'));
 
@@ -1166,19 +1148,6 @@
         if (p === state.period && !(p === 'intra' && state.intraDate) && (chartApi || loadingPeriod === p)) return;
         loadPeriod(state.code, p);
       });
-    });
-
-    /* 筹码开关：仅日K可用，默认关闭 */
-    updateCyqBtn();
-    cyqBtn.addEventListener('click', function () {
-      if (!state.code || state.period !== 'day') return;
-      state.cyqOn = !state.cyqOn;
-      if (state.cyqOn && cyqFailed[state.code]) {
-        delete cyqFailed[state.code];
-        delete cyqCache[state.code];
-      }
-      updateCyqBtn();
-      if (state.rows) redrawCurrentChart();
     });
 
     bigSvg.addEventListener('mousemove', function (e) { if (chartApi) chartApi.hover(svgXOfEvent(e.clientX)); });
@@ -1246,6 +1215,8 @@
     state.index = idx;
     state.name = cur.name || name;
     state.code = cur.code || code;
+    /* 重新打开弹窗时清掉上次的失败标记，给东财换手率一次重试机会（原筹码按钮已移除） */
+    if (cyqFailed[state.code]) delete cyqFailed[state.code];
     var period = (opts.period && PERIOD_IDS.indexOf(opts.period) >= 0) ? opts.period : 'day';
     state.period = period;
 
