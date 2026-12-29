@@ -113,8 +113,8 @@
   var bigCache = {};
   var sinaSeq = 0;
   var jsonpSeq = 0;
-  var cyqCache = {};   /* code -> Promise<{date: turnover%} | null> */
-  var cyqMaps = {};    /* code -> {date: turnover%}（已成功） */
+  var cyqCache = {};   /* code -> Promise<{map, days} | null> */
+  var cyqMaps = {};    /* code -> {map: {date: turnover%}, days: [{date,open,close,high,low,turnover}]}（已成功） */
   var cyqLoading = {}; /* code -> true */
   var cyqFailed = {};  /* code -> true（本会话拉取失败，不自动重试） */
 
@@ -371,7 +371,7 @@
   async function fetchEastmoneyKlineWithTurnover(code) {
     /* 东财市场号：沪市 1，深市/北交所 0 */
     var secid = (String(code || '').charAt(0) === '6' ? '1' : '0') + '.' + code;
-    var qs = 'secid=' + secid + '&klt=101&fqt=1&end=20500101&lmt=360' +
+    var qs = 'secid=' + secid + '&klt=101&fqt=1&end=20500101&lmt=500' +
       '&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f61';
     try {
       var r = await fetchJson('https://push2his.eastmoney.com/api/qt/stock/kline/get?' + qs, FETCH_TIMEOUT);
@@ -385,18 +385,40 @@
     var jp = await jsonpLoad('https://push2his.eastmoney.com/api/qt/stock/kline/get?cb=' + key + '&' + qs, key, true);
     return parseEastmoneyKlinesWithTurnover(jp);
   }
+  /* 返回 {map: {date: turnover%}, days: [{date, open, close, high, low, turnover}]}；
+     map 供日K按日期对齐换手率，days 供周K/月K按 bar.date 回溯到不晚于它的最后一个日K */
   function fetchCyqTurnover(code) {
     if (cyqMaps[code]) return Promise.resolve(cyqMaps[code]);
     if (cyqCache[code]) return cyqCache[code];
     var p = fetchEastmoneyKlineWithTurnover(code).then(function (rows) {
       if (!rows || !rows.length) { delete cyqCache[code]; return null; }
-      var map = {};
-      rows.forEach(function (r) { if (r.turnover != null) map[r.date] = r.turnover; });
-      if (!Object.keys(map).length) { delete cyqCache[code]; return null; }
-      return map;
+      var map = {}, days = [];
+      rows.forEach(function (r) {
+        if (r.turnover == null) return;
+        var d = String(r.date || '').slice(0, 10);
+        if (!d) return;
+        map[d] = r.turnover;
+        days.push({date: d, open: r.open, close: r.close, high: r.high, low: r.low, turnover: r.turnover});
+      });
+      if (!days.length) { delete cyqCache[code]; return null; }
+      days.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+      return {map: map, days: days};
     }).catch(function () { delete cyqCache[code]; return null; });
     cyqCache[code] = p;
     return p;
+  }
+
+  /* 周/月K 对齐日K：取日期 <= barDate 的最后一个日K 下标；早于窗口最早日返回 -1 */
+  function cyqDayIndexFor(days, barDate) {
+    if (!days || !days.length) return -1;
+    var d = String(barDate || '').slice(0, 10);
+    if (!d || d < days[0].date) return -1;
+    var lo = 0, hi = days.length - 1, ans = -1;
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (days[mid].date <= d) { ans = mid; lo = mid + 1; } else { hi = mid - 1; }
+    }
+    return ans;
   }
 
   /* 3) 腾讯 K线 JSONP 兜底（&_var=key → key={...}） */
@@ -673,61 +695,74 @@
       svgEl(maGroup, 'path', attrs);
     });
 
-    /* ---------- 筹码峰（仅日K，可选）：主图右侧半透明直方图，随十字线按日重绘 ---------- */
-    var cyqDraw = null;
-    if (period === 'day' && cyq && cyq.turns) {
-      var cyqRows = rows.map(function (r, idx) {
-        return {open: r.open, close: r.close, high: r.high, low: r.low,
-          turnover: cyq.turns[idx] == null ? 0 : cyq.turns[idx]};
-      });
-      var cyqClipId = 'k-cyq-clip-' + Math.random().toString(36).slice(2, 8);
-      var cyqDefs = svgEl(svg, 'defs', {});
-      var cyqClip = svgEl(cyqDefs, 'clipPath', {id: cyqClipId});
-      svgEl(cyqClip, 'rect', {x: PL, y: K_MAIN.t, width: PR - PL, height: K_MAIN.b - K_MAIN.t});
-      var cyqRoot = svgEl(svg, 'g', {'clip-path': 'url(#' + cyqClipId + ')', 'pointer-events': 'none'});
-      var cyqHist = svgEl(cyqRoot, 'g', {});
-      var cyqAvg = svgEl(cyqRoot, 'g', {});
-      var cyqResCache = {};
-      var chipW = (PR - PL) * 0.33;
-      cyqDraw = function (gi) {
-        var res = cyqResCache[gi];
-        if (res === undefined) {
-          res = calcCYQ(cyqRows, gi, CYQ_RANGE, CYQ_FACTOR);
-          cyqResCache[gi] = res;
-        }
-        while (cyqHist.firstChild) cyqHist.removeChild(cyqHist.firstChild);
-        while (cyqAvg.firstChild) cyqAvg.removeChild(cyqAvg.firstChild);
-        if (!res) return null;
-        var maxv = 0;
-        for (var q = 0; q < res.x.length; q++) if (res.x[q] > maxv) maxv = res.x[q];
-        if (!(maxv > 0)) return res;
-        var cp = rows[gi].close;
-        var stepPx = res.step ? Math.abs(y(res.y[0] + res.step) - y(res.y[0])) : 2;
-        var barH = Math.max(1.2, stepPx);
-        for (var j = 0; j < res.x.length; j++) {
-          var v = res.x[j];
-          if (!(v > 0)) continue;
-          var len = v / maxv * chipW;
-          if (len < 0.35) continue;
-          var py = y(res.y[j]);
-          if (py < K_MAIN.t - barH || py > K_MAIN.b + barH) continue;
-          /* 收盘价以下为获利盘（柔红），以上为套牢盘（柔蓝） */
-          svgEl(cyqHist, 'rect', {
-            x: (PR - len).toFixed(1), y: (py - barH / 2).toFixed(1),
-            width: len.toFixed(1), height: barH.toFixed(1),
-            fill: res.y[j] <= cp ? 'rgba(217,45,32,0.28)' : 'rgba(37,99,235,0.26)'
-          });
-        }
-        var ay = y(res.avgCost);
-        if (isFinite(ay) && ay >= K_MAIN.t && ay <= K_MAIN.b) {
-          svgEl(cyqAvg, 'line', {x1: (PR - chipW).toFixed(1), x2: PR, y1: ay.toFixed(1), y2: ay.toFixed(1),
-            stroke: '#525252', 'stroke-width': 1, 'stroke-dasharray': '4 3', opacity: 0.7});
-          svgText(cyqAvg, PR - 4, (ay - 4).toFixed(1), '均 ' + res.avgCost.toFixed(2),
-            {fill: '#262626', 'font-size': 10.5, 'font-weight': 700, 'text-anchor': 'end',
-             'paint-order': 'stroke', stroke: '#fff', 'stroke-width': 3, 'stroke-linejoin': 'round'});
-        }
-        return res;
-      };
+    /* ---------- 筹码峰（日/周/月K）：主图右侧半透明直方图，随十字线按日重绘 ----------
+       日K 直接用主图 rows + 对齐后的换手率；周/月K 复用东财日K+换手率，
+       每根 bar 取 date <= bar.date 的最后一个日K 计算 CYQ，再映射到主图价格 Y 轴 */
+    var cyqDraw = null, cyqDayIdx = null;
+    if ((period === 'day' || period === 'week' || period === 'month') && cyq) {
+      var cyqDays = null;
+      if (cyq.turns) {
+        cyqDays = rows.map(function (r, idx) {
+          return {date: String(r.date || '').slice(0, 10), open: r.open, close: r.close, high: r.high, low: r.low,
+            turnover: cyq.turns[idx] == null ? 0 : cyq.turns[idx]};
+        });
+        cyqDayIdx = rows.map(function (_, idx) { return idx; });
+      } else if (cyq.days) {
+        cyqDays = cyq.days;
+        cyqDayIdx = rows.map(function (r) { return cyqDayIndexFor(cyqDays, r.date); });
+      }
+      if (cyqDays) {
+        var cyqClipId = 'k-cyq-clip-' + Math.random().toString(36).slice(2, 8);
+        var cyqDefs = svgEl(svg, 'defs', {});
+        var cyqClip = svgEl(cyqDefs, 'clipPath', {id: cyqClipId});
+        svgEl(cyqClip, 'rect', {x: PL, y: K_MAIN.t, width: PR - PL, height: K_MAIN.b - K_MAIN.t});
+        var cyqRoot = svgEl(svg, 'g', {'clip-path': 'url(#' + cyqClipId + ')', 'pointer-events': 'none'});
+        var cyqHist = svgEl(cyqRoot, 'g', {});
+        var cyqAvg = svgEl(cyqRoot, 'g', {});
+        var cyqResCache = {};
+        var chipW = (PR - PL) * 0.33;
+        cyqDraw = function (gi) {
+          while (cyqHist.firstChild) cyqHist.removeChild(cyqHist.firstChild);
+          while (cyqAvg.firstChild) cyqAvg.removeChild(cyqAvg.firstChild);
+          var di = cyqDayIdx[gi];
+          if (di < 0) return null;
+          var res = cyqResCache[di];
+          if (res === undefined) {
+            res = calcCYQ(cyqDays, di, CYQ_RANGE, CYQ_FACTOR);
+            cyqResCache[di] = res;
+          }
+          if (!res) return null;
+          var maxv = 0;
+          for (var q = 0; q < res.x.length; q++) if (res.x[q] > maxv) maxv = res.x[q];
+          if (!(maxv > 0)) return res;
+          var cp = rows[gi].close;
+          var stepPx = res.step ? Math.abs(y(res.y[0] + res.step) - y(res.y[0])) : 2;
+          var barH = Math.max(1.2, stepPx);
+          for (var j = 0; j < res.x.length; j++) {
+            var v = res.x[j];
+            if (!(v > 0)) continue;
+            var len = v / maxv * chipW;
+            if (len < 0.35) continue;
+            var py = y(res.y[j]);
+            if (py < K_MAIN.t - barH || py > K_MAIN.b + barH) continue;
+            /* 收盘价以下为获利盘（柔红），以上为套牢盘（柔蓝） */
+            svgEl(cyqHist, 'rect', {
+              x: (PR - len).toFixed(1), y: (py - barH / 2).toFixed(1),
+              width: len.toFixed(1), height: barH.toFixed(1),
+              fill: res.y[j] <= cp ? 'rgba(217,45,32,0.28)' : 'rgba(37,99,235,0.26)'
+            });
+          }
+          var ay = y(res.avgCost);
+          if (isFinite(ay) && ay >= K_MAIN.t && ay <= K_MAIN.b) {
+            svgEl(cyqAvg, 'line', {x1: (PR - chipW).toFixed(1), x2: PR, y1: ay.toFixed(1), y2: ay.toFixed(1),
+              stroke: '#525252', 'stroke-width': 1, 'stroke-dasharray': '4 3', opacity: 0.7});
+            svgText(cyqAvg, PR - 4, (ay - 4).toFixed(1), '均 ' + res.avgCost.toFixed(2),
+              {fill: '#262626', 'font-size': 10.5, 'font-weight': 700, 'text-anchor': 'end',
+               'paint-order': 'stroke', stroke: '#fff', 'stroke-width': 3, 'stroke-linejoin': 'round'});
+          }
+          return res;
+        };
+      }
     }
 
     /* VOL subchart */
@@ -787,8 +822,12 @@
         lg('#2563eb', 'DIF', f2(macd.dif[gi])) + lg('#e8a13a', 'DEA', f2(macd.dea[gi])) +
         lg(macd.hist[gi] >= 0 ? '#d92d20' : '#12805c', 'MACD', f2(macd.hist[gi]));
       if (cyq) {
-        var cres = cyqDraw ? cyqDraw(gi) : null;
-        showCyqInfo(cres, cyq.msg);
+        var cres = null, cmsg = cyq.msg;
+        if (cyqDraw) {
+          if (cyqDayIdx && cyqDayIdx[gi] < 0) cmsg = '超出日线筹码窗口';
+          cres = cyqDraw(gi);
+        }
+        showCyqInfo(cres, cmsg);
       }
     }
     function cross(i) {
@@ -954,11 +993,12 @@
   function requestCyq(code) {
     if (cyqMaps[code] || cyqLoading[code] || cyqFailed[code]) return;
     cyqLoading[code] = true;
-    fetchCyqTurnover(code).then(function (map) {
+    fetchCyqTurnover(code).then(function (data) {
       cyqLoading[code] = false;
-      if (map) cyqMaps[code] = map;
+      if (data) cyqMaps[code] = data;
       else cyqFailed[code] = true;
-      if (isOpen() && state.code === code && state.period === 'day' && state.rows) redrawCurrentChart();
+      if (isOpen() && state.code === code && state.rows &&
+          (state.period === 'day' || state.period === 'week' || state.period === 'month')) redrawCurrentChart();
     });
   }
 
@@ -972,12 +1012,17 @@
     }
     if (!state.rows) return;
     var cyq = null;
-    if (state.period === 'day') {
+    if (state.period === 'day' || state.period === 'week' || state.period === 'month') {
       var code = state.code;
-      var map = cyqMaps[code];
-      if (map) {
-        var turns = alignCyqTurns(state.rows, map);
-        cyq = turns ? {turns: turns} : {msg: '筹码数据暂不可用（需东财换手率）'};
+      var cdata = cyqMaps[code];
+      if (cdata) {
+        if (state.period === 'day') {
+          var turns = alignCyqTurns(state.rows, cdata.map);
+          cyq = turns ? {turns: turns} : {msg: '筹码数据暂不可用（需东财换手率）'};
+        } else {
+          /* 周/月K：复用同一份东财日K+换手率，按 bar.date 对齐到不晚于它的最后一个日K */
+          cyq = (cdata.days && cdata.days.length >= 5) ? {days: cdata.days} : {msg: '筹码数据暂不可用（需东财换手率）'};
+        }
       } else if (cyqFailed[code]) {
         cyq = {msg: '筹码数据暂不可用（需东财换手率）'};
       } else {
@@ -1118,7 +1163,7 @@
       '<div class="k-modal-legend"></div>' +
       '<div class="k-modal-cyq"></div>' +
       '<div class="k-chart-wrap"><svg class="big-k" viewBox="0 0 960 600" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg></div>' +
-      '<div class="k-modal-note">分时：腾讯（近5个交易日 1 分钟，双击日/周/月K看该日分时） · 1–60分：新浪（不复权） · 日/周/月K：腾讯 / 东方财富，日K再兜底新浪（前复权） · 移动鼠标或手指拖动查看对应时点 · 日K筹码峰：东方财富日K+换手率本地推演（120日窗口）</div>' +
+      '<div class="k-modal-note">分时：腾讯（近5个交易日 1 分钟，双击日/周/月K看该日分时） · 1–60分：新浪（不复权） · 日/周/月K：腾讯 / 东方财富，日K再兜底新浪（前复权） · 移动鼠标或手指拖动查看对应时点 · 日/周/月K筹码峰：东方财富日K+换手率本地推演（120日窗口）</div>' +
       '</div>';
     (document.body || document.documentElement).appendChild(modal);
 
