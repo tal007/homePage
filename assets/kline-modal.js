@@ -37,6 +37,10 @@
   var FETCH_TIMEOUT = 8000;
   var JSONP_TIMEOUT = 8000;
 
+  /* 筹码峰（CYQ）：东方财富日K + 换手率本地推演，口径同东财 CYQCalculator */
+  var CYQ_RANGE = 120;
+  var CYQ_FACTOR = 150;
+
   /* 腾讯 fetch 返回 HTTP 501 后记住：本会话后续请求直接跳到东方财富，省掉一次必然失败的请求和红色报错 */
   var tencentBlocked = false;
 
@@ -59,7 +63,6 @@
     '.k-modal-count{color:#737373;font-size:12px;font-variant-numeric:tabular-nums;background:#f4f4f1;border-radius:999px;padding:1px 8px;line-height:1.5;white-space:nowrap}',
     '.k-modal-close{grid-column:3;justify-self:end;margin-left:0;flex:0 0 auto;width:32px;height:32px;border:1px solid #cfcfc9;border-radius:999px;background:#fff;color:#737373;font-size:17px;line-height:1;cursor:pointer}',
     '.k-modal-close:hover{color:#171717;border-color:#171717}',
-    '@media (max-width:640px){.k-modal-card{width:96vw;max-height:94vh;padding:12px 12px 10px;border-radius:14px}.k-modal-head{grid-template-columns:minmax(24px,1fr) auto minmax(24px,1fr);gap:4px}.k-modal-nav{gap:5px}.k-nav-btn{width:28px;height:28px;font-size:16px}.k-modal-title{font-size:16px}.k-modal-code{font-size:11px}.k-modal-count{font-size:11px;padding:0 6px}.k-modal-close{width:28px;height:28px;font-size:14px}.k-modal-tabs{flex-wrap:nowrap;overflow-x:auto;margin-top:8px;padding-bottom:6px;scrollbar-width:none}.k-tab{flex:0 0 auto;font-size:12px;padding:4px 10px}.k-modal-readout{font-size:11.5px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap;column-gap:2px}.k-modal-readout .v{font-size:11.5px}.k-modal-legend{font-size:11px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap}.k-modal-legend b{margin-right:8px;white-space:nowrap}.k-chart-wrap{overflow-x:hidden}.big-k{min-width:0;width:100%}}',
     '.k-modal-tabs{display:flex;gap:4px;flex-wrap:wrap;margin-top:12px;border-bottom:1px solid #e2e2de;padding-bottom:8px}',
     '.k-tab{border:1px solid transparent;background:transparent;color:#737373;font-size:13px;font-weight:600;padding:5px 12px;border-radius:999px;cursor:pointer;font-family:inherit}',
     '.k-tab:hover{color:#171717;background:#f4f4f1}',
@@ -74,10 +77,25 @@
     '.k-modal-legend{font-size:12.5px;color:#737373;margin-top:3px;min-height:18px;line-height:1.5;white-space:nowrap;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;font-variant-numeric:tabular-nums}',
     '.k-modal-legend b{font-weight:600;margin-right:12px}',
     '.k-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px;vertical-align:0}',
+    '.k-cyq-sep{display:inline-block;align-self:center;width:1px;height:16px;background:#e2e2de;margin:0 2px 0 auto}',
+    '.k-cyq-btn{flex:0 0 auto;border:1px dashed #a3a3a3;background:#fff;color:#525252;font-size:13px;font-weight:600;padding:4px 11px;border-radius:999px;cursor:pointer;font-family:inherit}',
+    '.k-cyq-btn:hover:not(:disabled){border-color:#171717;color:#171717}',
+    '.k-cyq-btn.on{background:#171717;border-color:#171717;border-style:solid;color:#fff}',
+    '.k-cyq-btn:disabled{opacity:.35;cursor:default}',
+    '.k-modal-cyq{display:none;font-size:12.5px;color:#262626;margin-top:2px;line-height:1.5;white-space:nowrap;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;font-variant-numeric:tabular-nums}',
+    '.k-modal-cyq.show{display:block}',
+    '.k-modal-cyq .lbl{color:#a3a3a3;font-size:12px;margin:0 3px 0 10px}',
+    '.k-modal-cyq .k-rv:first-child .lbl{margin-left:0}',
+    '.k-modal-cyq .v{font-family:monospace;font-size:13px;color:#262626}',
+    '.k-modal-cyq .v.up{color:#d92d20;font-weight:700}',
+    '.k-modal-cyq .v.dn{color:#12805c;font-weight:700}',
+    '.k-modal-cyq .k-cyq-msg{color:#a3a3a3;font-size:12px}',
     '.k-chart-wrap{overflow-x:auto;margin-top:6px;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none}',
     '.big-k{width:100%;min-width:640px;height:auto;aspect-ratio:960/600;display:block;touch-action:none;user-select:none;-webkit-user-select:none}',
     '.k-modal-note{color:#a3a3a3;font-size:12px;margin-top:2px;line-height:1.6}',
-    '.k-modal-card::-webkit-scrollbar,.k-modal-readout::-webkit-scrollbar,.k-modal-legend::-webkit-scrollbar,.k-chart-wrap::-webkit-scrollbar{display:none;width:0;height:0}'
+    '.k-modal-card::-webkit-scrollbar,.k-modal-readout::-webkit-scrollbar,.k-modal-legend::-webkit-scrollbar,.k-modal-cyq::-webkit-scrollbar,.k-chart-wrap::-webkit-scrollbar{display:none;width:0;height:0}',
+    /* 手机端覆盖必须放在所有默认规则之后，否则同优先级会被后面的 .k-chart-wrap / .big-k 等默认样式覆盖 */
+    '@media (max-width:640px){.k-modal-card{width:96vw;max-height:94vh;padding:12px 12px 10px;border-radius:14px}.k-modal-head{grid-template-columns:minmax(24px,1fr) auto minmax(24px,1fr);gap:4px}.k-modal-nav{gap:5px}.k-nav-btn{width:28px;height:28px;font-size:16px}.k-modal-title{font-size:16px}.k-modal-code{font-size:11px}.k-modal-count{font-size:11px;padding:0 6px}.k-modal-close{width:28px;height:28px;font-size:14px}.k-modal-tabs{flex-wrap:nowrap;overflow-x:auto;margin-top:8px;padding-bottom:6px;scrollbar-width:none}.k-tab{flex:0 0 auto;font-size:12px;padding:4px 10px}.k-cyq-sep{margin-left:4px}.k-cyq-btn{font-size:12px;padding:4px 10px}.k-modal-readout{font-size:11.5px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap;column-gap:2px}.k-modal-readout .v{font-size:11.5px}.k-modal-legend{font-size:11px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap}.k-modal-legend b{margin-right:8px;white-space:nowrap}.k-modal-cyq{font-size:11px;white-space:normal}.k-modal-cyq .v{font-size:11.5px}.k-modal-cyq .lbl{font-size:11px}.k-chart-wrap{overflow-x:hidden}.big-k{min-width:0;width:100%}}'
   ].join('\n');
 
   /* ---------- 图表常量 ---------- */
@@ -88,10 +106,10 @@
 
   /* ---------- 弹窗 DOM 引用（首次 open 时创建） ---------- */
   var modal = null, modalCard = null, modalTitle = null, modalCode = null, modalCount = null;
-  var navPrev = null, navNext = null, readoutEl = null, legendEl = null, bigSvg = null, tabEls = [];
+  var navPrev = null, navNext = null, readoutEl = null, legendEl = null, cyqInfoEl = null, bigSvg = null, tabEls = [], cyqBtn = null;
 
   /* ---------- 弹窗状态 ---------- */
-  var state = {name: '', code: '', period: 'day', list: [], index: -1};
+  var state = {name: '', code: '', period: 'day', list: [], index: -1, cyqOn: false, rows: null, intra: null};
   var loadSeq = 0;
   var chartApi = null;
   var loadingPeriod = '';
@@ -100,6 +118,10 @@
   var bigCache = {};
   var sinaSeq = 0;
   var jsonpSeq = 0;
+  var cyqCache = {};   /* code -> Promise<{date: turnover%} | null> */
+  var cyqMaps = {};    /* code -> {date: turnover%}（已成功） */
+  var cyqLoading = {}; /* code -> true */
+  var cyqFailed = {};  /* code -> true（本会话拉取失败，不自动重试） */
 
   /* ---------- 小工具 ---------- */
   function esc(s) {
@@ -338,6 +360,50 @@
     return parseEastmoneyKlines(jp);
   }
 
+  /* 东方财富 push2his 日K（带 f61 换手率，单位 %，例如 19.84 表示 19.84%）：筹码峰专用原料 */
+  function parseEastmoneyKlinesWithTurnover(j) {
+    var raw = (j && j.data && j.data.klines) || [];
+    return raw.map(function (s) {
+      var a = String(s).split(',');
+      return {
+        date: String(a[0] || ''),
+        open: +a[1], close: +a[2], high: +a[3], low: +a[4],
+        volume: +(a[5] || 0), amount: +(a[6] || 0),
+        turnover: (a.length > 7 && a[7] !== '' && isFinite(+a[7])) ? +a[7] : null
+      };
+    }).filter(function (r) { return r.close > 0 && r.open > 0 && r.high > 0 && r.low > 0; });
+  }
+  async function fetchEastmoneyKlineWithTurnover(code) {
+    /* 东财市场号：沪市 1，深市/北交所 0 */
+    var secid = (String(code || '').charAt(0) === '6' ? '1' : '0') + '.' + code;
+    var qs = 'secid=' + secid + '&klt=101&fqt=1&end=20500101&lmt=360' +
+      '&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f61';
+    try {
+      var r = await fetchJson('https://push2his.eastmoney.com/api/qt/stock/kline/get?' + qs, FETCH_TIMEOUT);
+      if (r.ok) {
+        var j = await r.json();
+        var rows = parseEastmoneyKlinesWithTurnover(j);
+        if (rows.length) return rows;
+      }
+    } catch (e) {}
+    var key = '__bk_cyq_' + (++jsonpSeq) + '_' + Date.now();
+    var jp = await jsonpLoad('https://push2his.eastmoney.com/api/qt/stock/kline/get?cb=' + key + '&' + qs, key, true);
+    return parseEastmoneyKlinesWithTurnover(jp);
+  }
+  function fetchCyqTurnover(code) {
+    if (cyqMaps[code]) return Promise.resolve(cyqMaps[code]);
+    if (cyqCache[code]) return cyqCache[code];
+    var p = fetchEastmoneyKlineWithTurnover(code).then(function (rows) {
+      if (!rows || !rows.length) { delete cyqCache[code]; return null; }
+      var map = {};
+      rows.forEach(function (r) { if (r.turnover != null) map[r.date] = r.turnover; });
+      if (!Object.keys(map).length) { delete cyqCache[code]; return null; }
+      return map;
+    }).catch(function () { delete cyqCache[code]; return null; });
+    cyqCache[code] = p;
+    return p;
+  }
+
   /* 3) 腾讯 K线 JSONP 兜底（&_var=key → key={...}） */
   async function fetchTencentKlineJsonp(code, period, len) {
     var pres = prefixList(code);
@@ -458,8 +524,100 @@
     return p;
   }
 
+  /* ---------- 筹码峰 CYQ（东方财富 CYQCalculator 本地移植，零依赖） ----------
+     rows[i]：{ open, close, high, low, turnover }，turnover 为百分比换手率（19.84 表示 19.84%）
+     index：当前选中的 K 线下标；range：回看窗口（默认 120 根，同东财 App）；factor：价格档数（150）
+     返回 { x: 每档筹码量[], y: 每档价格[], step, profitRatio, avgCost,
+            cost90Low, cost90High, concentration90, cost70Low, cost70High, concentration70 } */
+  function calcCYQ(rows, index, range, factor) {
+    if (!rows || !rows.length) return null;
+    range = range == null ? 120 : range;
+    factor = factor || 150;
+    index = Math.max(0, Math.min(rows.length - 1, index));
+    var start = range > 0 ? Math.max(0, index - range + 1) : 0;
+    var kdata = rows.slice(start, index + 1);
+    if (!kdata.length) return null;
+    var maxprice = 0, minprice = 0, i, j;
+    for (i = 0; i < kdata.length; i++) {
+      var e0 = kdata[i];
+      maxprice = !maxprice ? e0.high : Math.max(maxprice, e0.high);
+      minprice = !minprice ? e0.low : Math.min(minprice, e0.low);
+    }
+    /* 精度不小于 0.01（产品逻辑） */
+    var accuracy = Math.max(0.01, (maxprice - minprice) / (factor - 1));
+    var y = [];
+    for (i = 0; i < factor; i++) y.push(+(minprice + accuracy * i).toFixed(2));
+    var x = [];
+    for (i = 0; i < factor; i++) x.push(0);
+    for (i = 0; i < kdata.length; i++) {
+      var e = kdata[i];
+      var open = e.open, close = e.close, high = e.high, low = e.low;
+      var avg = (open + close + high + low) / 4;
+      var turnoverRate = Math.min(1, (e.turnover / 100) || 0);
+      var H = Math.floor((high - minprice) / accuracy);
+      var L = Math.ceil((low - minprice) / accuracy);
+      /* G 点：一字板时 X 为堆入因子（画矩形面积为三角形的 2 倍） */
+      var GX = high === low ? factor - 1 : 2 / (high - low);
+      var GY = Math.floor((avg - minprice) / accuracy);
+      /* 存量筹码按换手率衰减 */
+      for (j = 0; j < factor; j++) x[j] *= (1 - turnoverRate);
+      if (high === low) {
+        x[GY] += GX * turnoverRate / 2;
+      } else {
+        /* 当日换手筹码按三角形铺到 [low, high]，顶点在均价 (O+C+H+L)/4 */
+        for (j = L; j <= H; j++) {
+          if (j < 0 || j >= factor) continue;
+          var curprice = minprice + accuracy * j;
+          if (curprice <= avg) {
+            if (Math.abs(avg - low) < 1e-8) x[j] += GX * turnoverRate;
+            else x[j] += (curprice - low) / (avg - low) * GX * turnoverRate;
+          } else {
+            if (Math.abs(high - avg) < 1e-8) x[j] += GX * turnoverRate;
+            else x[j] += (high - curprice) / (high - avg) * GX * turnoverRate;
+          }
+        }
+      }
+    }
+    var currentprice = rows[index].close;
+    var totalChips = 0;
+    for (i = 0; i < factor; i++) totalChips += x[i].toPrecision(12) / 1;
+    function costByChip(chip) {
+      var result = 0, sum = 0;
+      for (var k = 0; k < factor; k++) {
+        var xv = x[k].toPrecision(12) / 1;
+        if (sum + xv > chip) { result = minprice + k * accuracy; break; }
+        sum += xv;
+      }
+      return result;
+    }
+    function benefitPart(price) {
+      var below = 0;
+      for (var k = 0; k < factor; k++) {
+        var xv = x[k].toPrecision(12) / 1;
+        if (price >= minprice + k * accuracy) below += xv;
+      }
+      return totalChips === 0 ? 0 : below / totalChips;
+    }
+    function percentChips(percent) {
+      var ps = [(1 - percent) / 2, (1 + percent) / 2];
+      var pr = [costByChip(totalChips * ps[0]), costByChip(totalChips * ps[1])];
+      return {
+        low: pr[0], high: pr[1],
+        concentration: pr[0] + pr[1] === 0 ? 0 : (pr[1] - pr[0]) / (pr[0] + pr[1])
+      };
+    }
+    var c90 = percentChips(0.9), c70 = percentChips(0.7);
+    return {
+      x: x, y: y, step: accuracy,
+      profitRatio: benefitPart(currentprice),
+      avgCost: costByChip(totalChips * 0.5),
+      cost90Low: c90.low, cost90High: c90.high, concentration90: c90.concentration,
+      cost70Low: c70.low, cost70High: c70.high, concentration70: c70.concentration
+    };
+  }
+
   /* ---------- K-line chart (candles + MA5/20/60/250 + VOL + MACD) ---------- */
-  function drawKline(svg, rows, period) {
+  function drawKline(svg, rows, period, cyq) {
     while (svg.firstChild) svg.removeChild(svg.firstChild);
     /* 日/周/月K 只展示最近60根（数据拉更多仅为算均线）；分钟K保持90根 */
     var viewLen = (period === 'day' || period === 'week' || period === 'month') ? 60 : 90;
@@ -520,6 +678,63 @@
       svgEl(maGroup, 'path', attrs);
     });
 
+    /* ---------- 筹码峰（仅日K，可选）：主图右侧半透明直方图，随十字线按日重绘 ---------- */
+    var cyqDraw = null;
+    if (period === 'day' && cyq && cyq.turns) {
+      var cyqRows = rows.map(function (r, idx) {
+        return {open: r.open, close: r.close, high: r.high, low: r.low,
+          turnover: cyq.turns[idx] == null ? 0 : cyq.turns[idx]};
+      });
+      var cyqClipId = 'k-cyq-clip-' + Math.random().toString(36).slice(2, 8);
+      var cyqDefs = svgEl(svg, 'defs', {});
+      var cyqClip = svgEl(cyqDefs, 'clipPath', {id: cyqClipId});
+      svgEl(cyqClip, 'rect', {x: PL, y: K_MAIN.t, width: PR - PL, height: K_MAIN.b - K_MAIN.t});
+      var cyqRoot = svgEl(svg, 'g', {'clip-path': 'url(#' + cyqClipId + ')', 'pointer-events': 'none'});
+      var cyqHist = svgEl(cyqRoot, 'g', {});
+      var cyqAvg = svgEl(cyqRoot, 'g', {});
+      var cyqResCache = {};
+      var chipW = (PR - PL) * 0.33;
+      cyqDraw = function (gi) {
+        var res = cyqResCache[gi];
+        if (res === undefined) {
+          res = calcCYQ(cyqRows, gi, CYQ_RANGE, CYQ_FACTOR);
+          cyqResCache[gi] = res;
+        }
+        while (cyqHist.firstChild) cyqHist.removeChild(cyqHist.firstChild);
+        while (cyqAvg.firstChild) cyqAvg.removeChild(cyqAvg.firstChild);
+        if (!res) return null;
+        var maxv = 0;
+        for (var q = 0; q < res.x.length; q++) if (res.x[q] > maxv) maxv = res.x[q];
+        if (!(maxv > 0)) return res;
+        var cp = rows[gi].close;
+        var stepPx = res.step ? Math.abs(y(res.y[0] + res.step) - y(res.y[0])) : 2;
+        var barH = Math.max(1.2, stepPx);
+        for (var j = 0; j < res.x.length; j++) {
+          var v = res.x[j];
+          if (!(v > 0)) continue;
+          var len = v / maxv * chipW;
+          if (len < 0.35) continue;
+          var py = y(res.y[j]);
+          if (py < K_MAIN.t - barH || py > K_MAIN.b + barH) continue;
+          /* 收盘价以下为获利盘（柔红），以上为套牢盘（柔蓝） */
+          svgEl(cyqHist, 'rect', {
+            x: (PR - len).toFixed(1), y: (py - barH / 2).toFixed(1),
+            width: len.toFixed(1), height: barH.toFixed(1),
+            fill: res.y[j] <= cp ? 'rgba(217,45,32,0.28)' : 'rgba(37,99,235,0.26)'
+          });
+        }
+        var ay = y(res.avgCost);
+        if (isFinite(ay) && ay >= K_MAIN.t && ay <= K_MAIN.b) {
+          svgEl(cyqAvg, 'line', {x1: (PR - chipW).toFixed(1), x2: PR, y1: ay.toFixed(1), y2: ay.toFixed(1),
+            stroke: '#525252', 'stroke-width': 1, 'stroke-dasharray': '4 3', opacity: 0.7});
+          svgText(cyqAvg, PR - 4, (ay - 4).toFixed(1), '均 ' + res.avgCost.toFixed(2),
+            {fill: '#262626', 'font-size': 10.5, 'font-weight': 700, 'text-anchor': 'end',
+             'paint-order': 'stroke', stroke: '#fff', 'stroke-width': 3, 'stroke-linejoin': 'round'});
+        }
+        return res;
+      };
+    }
+
     /* VOL subchart */
     svgEl(svg, 'line', {x1: PL, x2: PR, y1: (K_MAIN.b + K_VOL.t) / 2, y2: (K_MAIN.b + K_VOL.t) / 2, stroke: '#e2e2de', 'stroke-width': 1});
     var maxVol = Math.max.apply(null, view.map(function (r) { return r.volume || 0; }).concat([1]));
@@ -576,6 +791,10 @@
         lg('#7c3aed', 'MA60', f2(ma60[gi])) + lg('#737373', 'MA250', f2(ma250[gi])) +
         lg('#2563eb', 'DIF', f2(macd.dif[gi])) + lg('#e8a13a', 'DEA', f2(macd.dea[gi])) +
         lg(macd.hist[gi] >= 0 ? '#d92d20' : '#12805c', 'MACD', f2(macd.hist[gi]));
+      if (cyq) {
+        var cres = cyqDraw ? cyqDraw(gi) : null;
+        showCyqInfo(cres, cyq.msg);
+      }
     }
     function cross(i) {
       var x = cx(i), yy = y(view[i].close);
@@ -700,6 +919,92 @@
     return {hover: hover, leave: leave};
   }
 
+  /* ---------- 筹码峰 UI 状态 ---------- */
+  function hideCyqInfo() {
+    if (!cyqInfoEl) return;
+    cyqInfoEl.classList.remove('show');
+    cyqInfoEl.innerHTML = '';
+  }
+
+  function showCyqInfo(res, msg) {
+    if (!cyqInfoEl) return;
+    cyqInfoEl.classList.add('show');
+    if (!res) {
+      cyqInfoEl.innerHTML = '<span class="k-cyq-msg">' + esc(msg || '筹码数据暂不可用（需东财换手率）') + '</span>';
+      return;
+    }
+    var prof = (res.profitRatio * 100).toFixed(1);
+    cyqInfoEl.innerHTML = '<span class="k-rv"><span class="lbl">获利</span><span class="v ' + (res.profitRatio >= 0.5 ? 'up' : 'dn') + '">' + prof + '%</span></span>' +
+      '<span class="k-rv"><span class="lbl">均价</span><span class="v">' + res.avgCost.toFixed(2) + '</span></span>' +
+      '<span class="k-rv"><span class="lbl">90%集中</span><span class="v">' + (res.concentration90 * 100).toFixed(1) + '%</span><span class="lbl" style="margin-left:4px">' + res.cost90Low.toFixed(2) + '–' + res.cost90High.toFixed(2) + '</span></span>';
+  }
+
+  function updateCyqBtn() {
+    if (!cyqBtn) return;
+    var day = state.period === 'day';
+    cyqBtn.disabled = !day;
+    cyqBtn.classList.toggle('on', !!(state.cyqOn && day));
+    cyqBtn.setAttribute('aria-pressed', (state.cyqOn && day) ? 'true' : 'false');
+    cyqBtn.title = day ? '显示/隐藏筹码峰（东方财富日K+换手率本地推演）' : '筹码峰仅在日K周期可用';
+  }
+
+  /* 把东财换手率按日期对齐到当前 K 线 rows；覆盖率不足视为不可用 */
+  function alignCyqTurns(rows, map) {
+    if (!rows || !map || !rows.length) return null;
+    var turns = new Array(rows.length);
+    var matched = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var d = String(rows[i].date || '').slice(0, 10);
+      if (Object.prototype.hasOwnProperty.call(map, d)) { turns[i] = map[d]; matched++; }
+      else turns[i] = null;
+    }
+    var start = Math.max(0, rows.length - CYQ_RANGE);
+    var total = rows.length - start, cov = 0;
+    for (var k = start; k < rows.length; k++) if (turns[k] != null) cov++;
+    if (matched < 5 || cov < Math.min(total, 20) * 0.8) return null;
+    return turns;
+  }
+
+  function requestCyq(code) {
+    if (cyqMaps[code] || cyqLoading[code] || cyqFailed[code]) return;
+    cyqLoading[code] = true;
+    fetchCyqTurnover(code).then(function (map) {
+      cyqLoading[code] = false;
+      if (map) cyqMaps[code] = map;
+      else cyqFailed[code] = true;
+      if (isOpen() && state.code === code && state.cyqOn && state.period === 'day' && state.rows) redrawCurrentChart();
+    });
+  }
+
+  /* 按当前 state 重绘主图（含筹码峰开关 / 数据到达后） */
+  function redrawCurrentChart() {
+    if (!isOpen()) return;
+    if (state.period === 'intra') {
+      hideCyqInfo();
+      if (state.intra) chartApi = drawIntraday(bigSvg, state.intra);
+      return;
+    }
+    if (!state.rows) return;
+    var cyq = null;
+    if (state.cyqOn && state.period === 'day') {
+      var code = state.code;
+      var map = cyqMaps[code];
+      if (map) {
+        var turns = alignCyqTurns(state.rows, map);
+        cyq = turns ? {turns: turns} : {msg: '筹码数据暂不可用（需东财换手率）'};
+      } else if (cyqFailed[code]) {
+        cyq = {msg: '筹码数据暂不可用（需东财换手率）'};
+      } else {
+        requestCyq(code);
+        cyq = {msg: '筹码计算中…'};
+      }
+    } else {
+      hideCyqInfo();
+    }
+    chartApi = drawKline(bigSvg, state.rows, state.period, cyq);
+    updateCyqBtn();
+  }
+
   /* ---------- 弹窗 DOM / 事件 ---------- */
   function isOpen() {
     return !!(modal && modal.classList.contains('open'));
@@ -754,7 +1059,11 @@
     loadingPeriod = period;
     state.period = period;
     state.intraDate = period === 'intra' ? (intraDate || '') : '';
+    state.rows = null;
+    state.intra = null;
     setActiveTab(period);
+    updateCyqBtn();
+    hideCyqInfo();
     readoutEl.innerHTML = '<span class="lbl">加载中…</span>';
     legendEl.innerHTML = '';
     while (bigSvg.firstChild) bigSvg.removeChild(bigSvg.firstChild);
@@ -765,7 +1074,16 @@
       readoutEl.innerHTML = '<span class="lbl">' + esc(periodLabel(period)) + ' 数据加载失败，点击当前周期标签重试</span>';
       return;
     }
-    chartApi = data.kind === 'intra' ? drawIntraday(bigSvg, data) : drawKline(bigSvg, data.rows, period);
+    if (data.kind === 'intra') {
+      state.intra = data;
+      state.rows = null;
+      hideCyqInfo();
+      chartApi = drawIntraday(bigSvg, data);
+    } else {
+      state.rows = data.rows;
+      state.intra = null;
+      redrawCurrentChart();
+    }
   }
 
   function svgXOfEvent(clientX) {
@@ -810,11 +1128,14 @@
       '<button class="k-modal-close" type="button" aria-label="关闭">&times;</button></div>' +
       '<div class="k-modal-tabs" role="tablist">' +
       PERIODS.map(function (p) { return '<button class="k-tab" type="button" role="tab" data-period="' + p.id + '">' + p.label + '</button>'; }).join('') +
+      '<span class="k-cyq-sep" aria-hidden="true"></span>' +
+      '<button class="k-cyq-btn" type="button" aria-pressed="false" title="显示/隐藏筹码峰（东方财富日K+换手率本地推演）">筹码</button>' +
       '</div>' +
       '<div class="k-modal-readout"></div>' +
       '<div class="k-modal-legend"></div>' +
+      '<div class="k-modal-cyq"></div>' +
       '<div class="k-chart-wrap"><svg class="big-k" viewBox="0 0 960 600" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg></div>' +
-      '<div class="k-modal-note">分时：腾讯（近5个交易日 1 分钟，双击日/周/月K看该日分时） · 1–60分：新浪（不复权） · 日/周/月K：腾讯 / 东方财富，日K再兜底新浪（前复权） · 移动鼠标或手指拖动查看对应时点</div>' +
+      '<div class="k-modal-note">分时：腾讯（近5个交易日 1 分钟，双击日/周/月K看该日分时） · 1–60分：新浪（不复权） · 日/周/月K：腾讯 / 东方财富，日K再兜底新浪（前复权） · 移动鼠标或手指拖动查看对应时点 · 筹码：东方财富日K+换手率本地推演（120日窗口）</div>' +
       '</div>';
     (document.body || document.documentElement).appendChild(modal);
 
@@ -826,6 +1147,8 @@
     navNext = modal.querySelector('.k-nav-next');
     readoutEl = modal.querySelector('.k-modal-readout');
     legendEl = modal.querySelector('.k-modal-legend');
+    cyqInfoEl = modal.querySelector('.k-modal-cyq');
+    cyqBtn = modal.querySelector('.k-cyq-btn');
     bigSvg = modal.querySelector('.big-k');
     tabEls = Array.prototype.slice.call(modal.querySelectorAll('.k-tab'));
 
@@ -843,6 +1166,19 @@
         if (p === state.period && !(p === 'intra' && state.intraDate) && (chartApi || loadingPeriod === p)) return;
         loadPeriod(state.code, p);
       });
+    });
+
+    /* 筹码开关：仅日K可用，默认关闭 */
+    updateCyqBtn();
+    cyqBtn.addEventListener('click', function () {
+      if (!state.code || state.period !== 'day') return;
+      state.cyqOn = !state.cyqOn;
+      if (state.cyqOn && cyqFailed[state.code]) {
+        delete cyqFailed[state.code];
+        delete cyqCache[state.code];
+      }
+      updateCyqBtn();
+      if (state.rows) redrawCurrentChart();
     });
 
     bigSvg.addEventListener('mousemove', function (e) { if (chartApi) chartApi.hover(svgXOfEvent(e.clientX)); });
