@@ -9,6 +9,7 @@
  *   window.TLKlineModal.isOpen();
  *   window.TLKlineModal.setChanSource(fn);  // 可选：注册缠论数据源（返回 Promise<chan.json>），注册后当前股票有缠论数据时弹窗显示「K线 / 缠论」主图 Tab
  *     缠论主图支持 日K / 周K / 30分 / 5分 4 个级别（levels.{day,week,m30,m5}，兼容旧版纯日K扁平结构）
+ *     缠论视图与默认K线共用同一套蜡烛/量能/MACD画法，只去掉均线，主图叠加笔/中枢/买卖点
  *
  * opts:
  *   code    股票代码（必填，6 位）
@@ -108,11 +109,8 @@
   var CW = 960, CH = 600, PL = 8, PR = 880, AXIS_Y = 594;
   var K_MAIN = {t: 14, b: 320}, K_VOL = {t: 336, b: 404}, K_MACD = {t: 422, b: 578};
   var I_MAIN = {t: 14, b: 430}, I_VOL = {t: 446, b: 578};
-  /* 缠论主图（独立主图，不与均线/成交量/MACD/筹码峰叠加）：日K / 周K / 30分 / 5分 4 个级别 */
-  var CHAN_VIEW = 120;
-  var CHAN_VIEW_BY_PERIOD = {day: 120, week: 120, '30': 160, '5': 200};
+  /* 缠论视图（与默认「K线」主图同一套蜡烛/VOL/MACD 画法，去掉均线，主图叠加笔/中枢/买卖点）：日K / 周K / 30分 / 5分 4 个级别 */
   var CHAN_LEVEL_BY_PERIOD = {day: 'day', week: 'week', '30': 'm30', '5': 'm5'};
-  var CH_MAIN = {t: 22, b: 556};
 
   /* ---------- 弹窗 DOM 引用（首次 open 时创建） ---------- */
   var modal = null, modalCard = null, modalTitle = null, modalCode = null, modalCount = null;
@@ -650,25 +648,33 @@
     };
   }
 
-  /* ---------- K-line chart (candles + MA5/20/60/250 + VOL + MACD) ---------- */
-  function drawKline(svg, rows, period, cyq) {
+  /* ---------- K-line chart (candles + MA5/20/60/250 + VOL + MACD)
+       传 chanLv（缠论级别数据）时画「缠论」视图：与默认K线同一套蜡烛/网格/坐标/VOL/MACD 画法与配色，
+       只去掉均线（不画 MA、不显示均线图例），主图叠加笔/中枢/买卖点 ---------- */
+  function drawKline(svg, rows, period, cyq, chanLv) {
     while (svg.firstChild) svg.removeChild(svg.firstChild);
     /* 日/周/月K 只展示最近60根（数据拉更多仅为算均线）；分钟K保持90根 */
     var viewLen = (period === 'day' || period === 'week' || period === 'month') ? 60 : 90;
     var view = rows.slice(-viewLen), off = rows.length - view.length, n = view.length;
     var closes = rows.map(function (r) { return r.close; });
-    var ma5 = maStrict(closes, 5), ma20 = maStrict(closes, 20), ma60 = maStrict(closes, 60), ma250 = maStrict(closes, 250);
     var macd = macdSeries(closes);
+    var chanOn = !!chanLv;
+    var ma5 = null, ma20 = null, ma60 = null, ma250 = null;
+    if (!chanOn) {
+      ma5 = maStrict(closes, 5); ma20 = maStrict(closes, 20); ma60 = maStrict(closes, 60); ma250 = maStrict(closes, 250);
+    }
 
     var hi = -Infinity, lo = Infinity;
     view.forEach(function (r) { if (r.high > hi) hi = r.high; if (r.low < lo) lo = r.low; });
-    /* 纵轴只按K线+MA5/20/60算，MA250不纳入，避免年线远离价格时把K线压扁（图例数值保留，线超出主图区裁剪） */
-    [ma5, ma20, ma60].forEach(function (s) {
-      for (var i = off; i < rows.length; i++) {
-        var v = s[i];
-        if (v != null) { if (v > hi) hi = v; if (v < lo) lo = v; }
-      }
-    });
+    /* 纵轴按K线+MA5/20/60算（缠论视图只看K线，不画均线），MA250不纳入，避免年线远离价格时把K线压扁（图例数值保留，线超出主图区裁剪） */
+    if (!chanOn) {
+      [ma5, ma20, ma60].forEach(function (s) {
+        for (var i = off; i < rows.length; i++) {
+          var v = s[i];
+          if (v != null) { if (v > hi) hi = v; if (v < lo) lo = v; }
+        }
+      });
+    }
     var pad = ((hi - lo) || hi * 0.01 || 1) * 0.03;
     hi += pad; lo -= pad;
     var span = (hi - lo) || 1;
@@ -685,6 +691,61 @@
       }
     }
 
+    /* 缠论叠加数据准备：只画落在当前窗口内的笔/中枢/买卖点 */
+    var chanDates = null, chanIdx = {}, chanClipId = '';
+    var bis = [], zss = [], bsps = [], buyCnt = 0, sellCnt = 0;
+    var chanIdxOf = function () { return 0; };
+    if (chanOn) {
+      chanDates = view.map(function (r) { return chanKey(r.date); });
+      chanDates.forEach(function (d, i) { chanIdx[d] = i; });
+      chanIdxOf = function (d) {
+        d = chanKey(d);
+        if (Object.prototype.hasOwnProperty.call(chanIdx, d)) return chanIdx[d];
+        var best = 0, bd = Infinity, td = chanTs(d);
+        if (isNaN(td)) return 0;
+        for (var i = 0; i < n; i++) {
+          var dd = Math.abs(chanTs(chanDates[i]) - td);
+          if (dd < bd) { bd = dd; best = i; }
+        }
+        return best;
+      };
+      var firstDate = chanDates[0], lastDate = chanDates[n - 1];
+      bis = (chanLv.bi || []).filter(function (b) { return chanKey(b.end_date) >= firstDate; });
+      zss = (chanLv.zs || []).filter(function (z) {
+        return chanKey(z.end_date) >= firstDate && chanKey(z.begin_date) <= lastDate;
+      });
+      bsps = (chanLv.bsp || []).filter(function (p) {
+        var d = chanKey(p.date);
+        return d >= firstDate && d <= lastDate && Object.prototype.hasOwnProperty.call(chanIdx, d);
+      });
+      buyCnt = bsps.filter(function (p) { return p.is_buy; }).length;
+      sellCnt = bsps.length - buyCnt;
+
+      chanClipId = 'chan-clip-' + Math.random().toString(36).slice(2, 8);
+      var chanDefs = svgEl(svg, 'defs', {});
+      var chanClip = svgEl(chanDefs, 'clipPath', {id: chanClipId});
+      svgEl(chanClip, 'rect', {x: PL, y: K_MAIN.t, width: PR - PL, height: K_MAIN.b - K_MAIN.t});
+
+      /* 中枢（底层，蜡烛之下）：橙色半透明框，未确认虚线框 */
+      var zsGroup = svgEl(svg, 'g', {'clip-path': 'url(#' + chanClipId + ')', 'pointer-events': 'none'});
+      zss.forEach(function (z) {
+        var i1 = chanIdxOf(z.begin_date), i2 = chanIdxOf(z.end_date);
+        if (i2 < i1) { var tmp = i1; i1 = i2; i2 = tmp; }
+        var x1 = Math.max(PL, cx(i1) - step * 0.5), x2 = Math.min(PR, cx(i2) + step * 0.5);
+        var yt = y(Math.max(z.high, z.low)), yb = y(Math.min(z.high, z.low));
+        var attrs = {x: x1.toFixed(1), y: Math.min(yt, yb).toFixed(1), width: Math.max(1, x2 - x1).toFixed(1),
+          height: Math.max(1, Math.abs(yb - yt)).toFixed(1),
+          fill: z.is_sure ? 'rgba(232,161,58,0.14)' : 'rgba(232,161,58,0.07)', stroke: '#e8a13a', 'stroke-width': 1.2};
+        if (!z.is_sure) attrs['stroke-dasharray'] = '5 3';
+        svgEl(zsGroup, 'rect', attrs);
+        if (x2 - x1 > 64) {
+          var zly = Math.min(Math.max(Math.min(yt, yb) + 12, K_MAIN.t + 12), K_MAIN.b - 4);
+          svgText(zsGroup, x1 + 4, zly, '中枢' + (z.is_sure ? '' : '?'),
+            {fill: '#b8730e', 'font-size': 10, 'font-weight': 700});
+        }
+      });
+    }
+
     view.forEach(function (r, i) {
       var x = cx(i), color = r.close >= r.open ? '#d92d20' : '#12805c';
       svgEl(svg, 'line', {x1: x.toFixed(1), x2: x.toFixed(1), y1: y(r.high).toFixed(1), y2: y(r.low).toFixed(1), stroke: color, 'stroke-width': 1.2});
@@ -693,30 +754,69 @@
         height: Math.max(1.2, Math.abs(yo - yc)).toFixed(1), fill: color});
     });
 
-    var maDefs = [
-      {s: ma5, c: '#e8a13a', w: 1.4, dash: null},
-      {s: ma20, c: '#2563eb', w: 1.4, dash: null},
-      {s: ma60, c: '#7c3aed', w: 1.4, dash: null},
-      {s: ma250, c: '#737373', w: 1.7, dash: '6 4'}
-    ];
-    var clipId = 'k-main-clip-' + Math.random().toString(36).slice(2, 8);
-    var defs = svgEl(svg, 'defs', {});
-    var clip = svgEl(defs, 'clipPath', {id: clipId});
-    svgEl(clip, 'rect', {x: PL, y: K_MAIN.t, width: PR - PL, height: K_MAIN.b - K_MAIN.t});
-    var maGroup = svgEl(svg, 'g', {'clip-path': 'url(#' + clipId + ')'});
-    maDefs.forEach(function (d) {
-      var pd = seriesPath(d.s, off, n, cx, y);
-      if (!pd) return;
-      var attrs = {d: pd, fill: 'none', stroke: d.c, 'stroke-width': d.w, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'};
-      if (d.dash) attrs['stroke-dasharray'] = d.dash;
-      svgEl(maGroup, 'path', attrs);
-    });
+    if (chanOn) {
+      /* 笔：蓝线；未确认虚线 */
+      var biGroup = svgEl(svg, 'g', {'clip-path': 'url(#' + chanClipId + ')', 'pointer-events': 'none'});
+      bis.forEach(function (b) {
+        var x1 = cx(Math.max(0, Math.min(n - 1, chanIdxOf(b.begin_date))));
+        var x2 = cx(Math.max(0, Math.min(n - 1, chanIdxOf(b.end_date))));
+        var bAttrs = {x1: x1.toFixed(1), y1: y(b.begin_price).toFixed(1),
+          x2: x2.toFixed(1), y2: y(b.end_price).toFixed(1),
+          stroke: '#2563eb', 'stroke-width': b.is_sure ? 1.7 : 1.5, 'stroke-linecap': 'round'};
+        if (!b.is_sure) bAttrs['stroke-dasharray'] = '5 4';
+        svgEl(biGroup, 'line', bAttrs);
+      });
 
-    /* ---------- 筹码峰（日/周/月K）：主图右侧半透明直方图，随十字线按日重绘 ----------
+      /* 买卖点：买红卖绿并标类型；未确认空心虚线三角 + 标签带 ? */
+      var bspGroup = svgEl(svg, 'g', {'pointer-events': 'none'});
+      bsps.forEach(function (p) {
+        var i = chanIdx[chanKey(p.date)];
+        var x = cx(i), r = view[i];
+        var col = p.is_buy ? '#d92d20' : '#12805c';
+        var s = 4.6;
+        var ay = p.is_buy ? y(r.low) + 7 : y(r.high) - 7;
+        var tri = p.is_buy
+          ? x.toFixed(1) + ',' + ay.toFixed(1) + ' ' + (x - s).toFixed(1) + ',' + (ay + s * 1.6).toFixed(1) + ' ' + (x + s).toFixed(1) + ',' + (ay + s * 1.6).toFixed(1)
+          : x.toFixed(1) + ',' + ay.toFixed(1) + ' ' + (x - s).toFixed(1) + ',' + (ay - s * 1.6).toFixed(1) + ' ' + (x + s).toFixed(1) + ',' + (ay - s * 1.6).toFixed(1);
+        var tAttrs = {points: tri, fill: p.is_sure ? col : '#fff', stroke: col, 'stroke-width': 1.4, 'stroke-linejoin': 'round'};
+        if (!p.is_sure) tAttrs['stroke-dasharray'] = '2 1.6';
+        svgEl(bspGroup, 'polygon', tAttrs);
+        var label = (p.is_buy ? '买' : '卖') + String(p.type == null ? '' : p.type) + (p.is_sure ? '' : '?');
+        var anchor = i <= 2 ? 'start' : (i >= n - 3 ? 'end' : 'middle');
+        var lx = i <= 2 ? x - s : (i >= n - 3 ? x + s : x);
+        var ly = p.is_buy ? ay + s * 1.6 + 11 : ay - s * 1.6 - 4;
+        if (ly > K_MAIN.b - 2) ly = K_MAIN.b - 2;
+        if (ly < K_MAIN.t + 10) ly = K_MAIN.t + 10;
+        svgText(bspGroup, lx, ly, label, {fill: col, 'font-size': 10.5, 'font-weight': 700, 'text-anchor': anchor,
+          'paint-order': 'stroke', stroke: '#fff', 'stroke-width': 3, 'stroke-linejoin': 'round'});
+      });
+    } else {
+      /* 均线（仅默认「K线」视图）：MA5 / MA20 / MA60 实线，MA250 虚线 */
+      var maDefs = [
+        {s: ma5, c: '#e8a13a', w: 1.4, dash: null},
+        {s: ma20, c: '#2563eb', w: 1.4, dash: null},
+        {s: ma60, c: '#7c3aed', w: 1.4, dash: null},
+        {s: ma250, c: '#737373', w: 1.7, dash: '6 4'}
+      ];
+      var clipId = 'k-main-clip-' + Math.random().toString(36).slice(2, 8);
+      var defs = svgEl(svg, 'defs', {});
+      var clip = svgEl(defs, 'clipPath', {id: clipId});
+      svgEl(clip, 'rect', {x: PL, y: K_MAIN.t, width: PR - PL, height: K_MAIN.b - K_MAIN.t});
+      var maGroup = svgEl(svg, 'g', {'clip-path': 'url(#' + clipId + ')'});
+      maDefs.forEach(function (d) {
+        var pd = seriesPath(d.s, off, n, cx, y);
+        if (!pd) return;
+        var attrs = {d: pd, fill: 'none', stroke: d.c, 'stroke-width': d.w, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'};
+        if (d.dash) attrs['stroke-dasharray'] = d.dash;
+        svgEl(maGroup, 'path', attrs);
+      });
+    }
+
+    /* ---------- 筹码峰（日/周/月K，仅默认「K线」视图）：主图右侧半透明直方图，随十字线按日重绘 ----------
        日K 直接用主图 rows + 对齐后的换手率；周/月K 复用东财日K+换手率，
        每根 bar 取 date <= bar.date 的最后一个日K 计算 CYQ，再映射到主图价格 Y 轴 */
     var cyqDraw = null, cyqDayIdx = null;
-    if ((period === 'day' || period === 'week' || period === 'month') && cyq) {
+    if (!chanOn && (period === 'day' || period === 'week' || period === 'month') && cyq) {
       var cyqDays = null;
       if (cyq.turns) {
         cyqDays = rows.map(function (r, idx) {
@@ -834,11 +934,16 @@
       readoutEl.innerHTML = rv('时间', esc(rdDate(r.date))) + rv('收', f2(r.close), pcls) +
         rv('涨跌', signPct(pct), pcls) + rv('开', f2(r.open)) + rv('高', f2(r.high)) + rv('低', f2(r.low)) +
         rv('振幅', amp.toFixed(2) + '%') + rv('量', fmtVol(r.volume));
-      legendEl.innerHTML = lg('#e8a13a', 'MA5', f2(ma5[gi])) + lg('#2563eb', 'MA20', f2(ma20[gi])) +
-        lg('#7c3aed', 'MA60', f2(ma60[gi])) + lg('#737373', 'MA250', f2(ma250[gi])) +
-        lg('#2563eb', 'DIF', f2(macd.dif[gi])) + lg('#e8a13a', 'DEA', f2(macd.dea[gi])) +
+      var macdLg = lg('#2563eb', 'DIF', f2(macd.dif[gi])) + lg('#e8a13a', 'DEA', f2(macd.dea[gi])) +
         lg(macd.hist[gi] >= 0 ? '#d92d20' : '#12805c', 'MACD', f2(macd.hist[gi]));
-      if (cyq) {
+      if (chanOn) {
+        legendEl.innerHTML = lg('#2563eb', '笔', bis.length) + lg('#e8a13a', '中枢', zss.length) +
+          lg('#d92d20', '买点', buyCnt) + lg('#12805c', '卖点', sellCnt) + macdLg;
+      } else {
+        legendEl.innerHTML = lg('#e8a13a', 'MA5', f2(ma5[gi])) + lg('#2563eb', 'MA20', f2(ma20[gi])) +
+          lg('#7c3aed', 'MA60', f2(ma60[gi])) + lg('#737373', 'MA250', f2(ma250[gi])) + macdLg;
+      }
+      if (cyq && !chanOn) {
         var cres = null, cmsg = cyq.msg;
         if (cyqDraw) {
           if (cyqDayIdx && cyqDayIdx[gi] < 0) cmsg = '超出日线筹码窗口';
@@ -876,169 +981,6 @@
     if (!k) return NaN;
     var t = Date.parse(k.length > 10 ? k.replace(' ', 'T') + ':00' : k + 'T00:00:00');
     return isNaN(t) ? NaN : t;
-  }
-
-  /* ---------- 缠论主图（笔/中枢/买卖点；数据来自 setChanSource 返回的 chan.json，支持 4 个级别） ---------- */
-  function drawChan(svg, rows, chan, period) {
-    while (svg.firstChild) svg.removeChild(svg.firstChild);
-    var viewLen = CHAN_VIEW_BY_PERIOD[period] || CHAN_VIEW;
-    var view = rows.slice(-viewLen), off = rows.length - view.length, n = view.length;
-    var dates = view.map(function (r) { return chanKey(r.date); });
-    var idxByDate = {};
-    dates.forEach(function (d, i) { idxByDate[d] = i; });
-    function idxOf(d) {
-      d = chanKey(d);
-      if (Object.prototype.hasOwnProperty.call(idxByDate, d)) return idxByDate[d];
-      var best = 0, bd = Infinity, td = chanTs(d);
-      if (isNaN(td)) return 0;
-      for (var i = 0; i < n; i++) {
-        var dd = Math.abs(chanTs(dates[i]) - td);
-        if (dd < bd) { bd = dd; best = i; }
-      }
-      return best;
-    }
-    var firstDate = dates[0], lastDate = dates[n - 1];
-    var bis = (chan.bi || []).filter(function (b) { return chanKey(b.end_date) >= firstDate; });
-    var zss = (chan.zs || []).filter(function (z) {
-      return chanKey(z.end_date) >= firstDate && chanKey(z.begin_date) <= lastDate;
-    });
-    var bsps = (chan.bsp || []).filter(function (p) {
-      var d = chanKey(p.date);
-      return d >= firstDate && d <= lastDate && Object.prototype.hasOwnProperty.call(idxByDate, d);
-    });
-
-    var hi = -Infinity, lo = Infinity;
-    view.forEach(function (r) { if (r.high > hi) hi = r.high; if (r.low < lo) lo = r.low; });
-    zss.forEach(function (z) { if (z.high > hi) hi = z.high; if (z.low < lo) lo = z.low; });
-    var pad = ((hi - lo) || hi * 0.01 || 1) * 0.07;
-    hi += pad; lo -= pad;
-    var span = (hi - lo) || 1;
-    var y = function (v) { return CH_MAIN.t + (hi - v) / span * (CH_MAIN.b - CH_MAIN.t); };
-    var step = (PR - PL) / n;
-    var cx = function (i) { return PL + step * (i + 0.5); };
-    var bw = Math.max(2.2, step * 0.62);
-    function xOfDate(d) {
-      var i = idxOf(d);
-      return cx(Math.max(0, Math.min(n - 1, i)));
-    }
-
-    /* 网格 + 右侧价格刻度 */
-    for (var k = 0; k <= 4; k++) {
-      var gv = hi - span * k / 4, gy = y(gv);
-      svgEl(svg, 'line', {x1: PL, x2: PR, y1: gy.toFixed(1), y2: gy.toFixed(1), stroke: '#efefec', 'stroke-width': 1});
-      if (k === 0 || k === 2 || k === 4) {
-        svgText(svg, PR + 6, gy + 3.5, gv.toFixed(2), {fill: '#737373', 'font-size': 10.5, 'font-family': 'monospace'});
-      }
-    }
-    svgText(svg, PL + 2, 14, '缠论主图 · ' + periodLabel(period) + ' · 近' + n + '根', {fill: '#a3a3a3', 'font-size': 10, 'letter-spacing': 0.3});
-
-    var clipId = 'chan-clip-' + Math.random().toString(36).slice(2, 8);
-    var defs = svgEl(svg, 'defs', {});
-    var clip = svgEl(defs, 'clipPath', {id: clipId});
-    svgEl(clip, 'rect', {x: PL, y: CH_MAIN.t, width: PR - PL, height: CH_MAIN.b - CH_MAIN.t});
-
-    /* 中枢（底层）：橙色半透明框，未确认虚线框 */
-    var zsGroup = svgEl(svg, 'g', {'clip-path': 'url(#' + clipId + ')', 'pointer-events': 'none'});
-    zss.forEach(function (z) {
-      var i1 = idxOf(z.begin_date), i2 = idxOf(z.end_date);
-      if (i2 < i1) { var tmp = i1; i1 = i2; i2 = tmp; }
-      var x1 = Math.max(PL, cx(i1) - step * 0.5), x2 = Math.min(PR, cx(i2) + step * 0.5);
-      var yt = y(Math.max(z.high, z.low)), yb = y(Math.min(z.high, z.low));
-      var attrs = {x: x1.toFixed(1), y: Math.min(yt, yb).toFixed(1), width: Math.max(1, x2 - x1).toFixed(1),
-        height: Math.max(1, Math.abs(yb - yt)).toFixed(1),
-        fill: z.is_sure ? 'rgba(232,161,58,0.14)' : 'rgba(232,161,58,0.07)', stroke: '#e8a13a', 'stroke-width': 1.2};
-      if (!z.is_sure) attrs['stroke-dasharray'] = '5 3';
-      svgEl(zsGroup, 'rect', attrs);
-      if (x2 - x1 > 64) {
-        svgText(zsGroup, x1 + 4, Math.min(yt, yb) + 12, '中枢' + (z.is_sure ? '' : '?'),
-          {fill: '#b8730e', 'font-size': 10, 'font-weight': 700});
-      }
-    });
-
-    /* 日K蜡烛（干净主图：不叠均线/成交量/MACD/筹码峰） */
-    view.forEach(function (r, i) {
-      var x = cx(i), color = r.close >= r.open ? '#d92d20' : '#12805c';
-      svgEl(svg, 'line', {x1: x.toFixed(1), x2: x.toFixed(1), y1: y(r.high).toFixed(1), y2: y(r.low).toFixed(1), stroke: color, 'stroke-width': 1.2});
-      var yo = y(r.open), yc = y(r.close);
-      svgEl(svg, 'rect', {x: (x - bw / 2).toFixed(1), width: bw.toFixed(1), y: Math.min(yo, yc).toFixed(1),
-        height: Math.max(1.2, Math.abs(yo - yc)).toFixed(1), fill: color});
-    });
-
-    /* 笔：蓝线；未确认虚线 */
-    var biGroup = svgEl(svg, 'g', {'clip-path': 'url(#' + clipId + ')', 'pointer-events': 'none'});
-    bis.forEach(function (b) {
-      var attrs = {x1: xOfDate(b.begin_date).toFixed(1), y1: y(b.begin_price).toFixed(1),
-        x2: xOfDate(b.end_date).toFixed(1), y2: y(b.end_price).toFixed(1),
-        stroke: '#2563eb', 'stroke-width': b.is_sure ? 1.7 : 1.5, 'stroke-linecap': 'round'};
-      if (!b.is_sure) attrs['stroke-dasharray'] = '5 4';
-      svgEl(biGroup, 'line', attrs);
-    });
-
-    /* 买卖点：买红卖绿并标类型；未确认空心虚线三角 + 标签带 ? */
-    var bspGroup = svgEl(svg, 'g', {'pointer-events': 'none'});
-    bsps.forEach(function (p) {
-      var i = idxByDate[chanKey(p.date)];
-      var x = cx(i), r = view[i];
-      var col = p.is_buy ? '#d92d20' : '#12805c';
-      var s = 4.6;
-      var ay = p.is_buy ? y(r.low) + 7 : y(r.high) - 7;
-      var tri = p.is_buy
-        ? x.toFixed(1) + ',' + ay.toFixed(1) + ' ' + (x - s).toFixed(1) + ',' + (ay + s * 1.6).toFixed(1) + ' ' + (x + s).toFixed(1) + ',' + (ay + s * 1.6).toFixed(1)
-        : x.toFixed(1) + ',' + ay.toFixed(1) + ' ' + (x - s).toFixed(1) + ',' + (ay - s * 1.6).toFixed(1) + ' ' + (x + s).toFixed(1) + ',' + (ay - s * 1.6).toFixed(1);
-      var tAttrs = {points: tri, fill: p.is_sure ? col : '#fff', stroke: col, 'stroke-width': 1.4, 'stroke-linejoin': 'round'};
-      if (!p.is_sure) tAttrs['stroke-dasharray'] = '2 1.6';
-      svgEl(bspGroup, 'polygon', tAttrs);
-      var label = (p.is_buy ? '买' : '卖') + String(p.type == null ? '' : p.type) + (p.is_sure ? '' : '?');
-      var anchor = i <= 2 ? 'start' : (i >= n - 3 ? 'end' : 'middle');
-      var lx = i <= 2 ? x - s : (i >= n - 3 ? x + s : x);
-      var ly = p.is_buy ? ay + s * 1.6 + 11 : ay - s * 1.6 - 4;
-      if (ly > CH_MAIN.b - 2) ly = CH_MAIN.b - 2;
-      if (ly < CH_MAIN.t + 10) ly = CH_MAIN.t + 10;
-      svgText(bspGroup, lx, ly, label, {fill: col, 'font-size': 10.5, 'font-weight': 700, 'text-anchor': anchor,
-        'paint-order': 'stroke', stroke: '#fff', 'stroke-width': 3, 'stroke-linejoin': 'round'});
-    });
-
-    /* 日期轴 */
-    svgText(svg, PL, AXIS_Y, axisDate(view[0].date), {fill: '#a3a3a3', 'font-size': 10.5});
-    svgText(svg, (PL + PR) / 2, AXIS_Y, axisDate(view[Math.floor(n / 2)].date), {fill: '#a3a3a3', 'font-size': 10.5, 'text-anchor': 'middle'});
-    svgText(svg, PR, AXIS_Y, axisDate(view[n - 1].date), {fill: '#a3a3a3', 'font-size': 10.5, 'text-anchor': 'end'});
-
-    /* 十字线 + 读数 */
-    var crossX = svgEl(svg, 'line', {x1: 0, x2: 0, y1: CH_MAIN.t, y2: CH_MAIN.b, stroke: '#9ca3af', 'stroke-width': 1, 'stroke-dasharray': '3 3', visibility: 'hidden', 'pointer-events': 'none'});
-    var crossY = svgEl(svg, 'line', {x1: PL, x2: PR, y1: 0, y2: 0, stroke: '#9ca3af', 'stroke-width': 1, 'stroke-dasharray': '3 3', visibility: 'hidden', 'pointer-events': 'none'});
-    var crossTag = svgText(svg, PR + 6, 0, '', {fill: '#171717', 'font-size': 10.5, 'font-family': 'monospace', 'font-weight': 700, visibility: 'hidden', 'paint-order': 'stroke', stroke: '#fff', 'stroke-width': 3, 'stroke-linejoin': 'round', 'pointer-events': 'none'});
-
-    var buyCnt = bsps.filter(function (p) { return p.is_buy; }).length;
-    var sellCnt = bsps.length - buyCnt;
-    function showBar(i) {
-      var r = view[i], gi = off + i;
-      var pc = gi > 0 ? rows[gi - 1].close : r.open;
-      var pct = pc > 0 ? (r.close - pc) / pc * 100 : 0;
-      var amp = pc > 0 ? (r.high - r.low) / pc * 100 : 0;
-      var pcls = pct >= 0 ? 'up' : 'dn';
-      readoutEl.innerHTML = rv('时间', esc(rdDate(r.date))) + rv('收', f2(r.close), pcls) +
-        rv('涨跌', signPct(pct), pcls) + rv('开', f2(r.open)) + rv('高', f2(r.high)) + rv('低', f2(r.low)) +
-        rv('振幅', amp.toFixed(2) + '%');
-      legendEl.innerHTML = lg('#2563eb', '笔', bis.length) + lg('#e8a13a', '中枢', zss.length) +
-        lg('#d92d20', '买点', buyCnt) + lg('#12805c', '卖点', sellCnt);
-    }
-    function cross(i) {
-      var x = cx(i), yy = y(view[i].close);
-      crossX.setAttribute('x1', x.toFixed(1)); crossX.setAttribute('x2', x.toFixed(1)); crossX.setAttribute('visibility', 'visible');
-      crossY.setAttribute('y1', yy.toFixed(1)); crossY.setAttribute('y2', yy.toFixed(1)); crossY.setAttribute('visibility', 'visible');
-      crossTag.setAttribute('y', (yy + 3.5).toFixed(1)); crossTag.textContent = f2(view[i].close); crossTag.setAttribute('visibility', 'visible');
-    }
-    function leave() {
-      crossX.setAttribute('visibility', 'hidden'); crossY.setAttribute('visibility', 'hidden'); crossTag.setAttribute('visibility', 'hidden');
-      showBar(n - 1);
-    }
-    function hover(px) {
-      if (px < PL || px > PR) { leave(); return; }
-      var i = Math.max(0, Math.min(n - 1, Math.floor((px - PL) / step)));
-      showBar(i); cross(i);
-    }
-    showBar(n - 1);
-    return {hover: hover, leave: leave};
   }
 
   /* ---------- 分时 chart (price + avg + prev close + volume) ---------- */
@@ -1306,7 +1248,7 @@
       } else {
         if (state.rows && !loadingPeriod) {
           showChanNote(true);
-          chartApi = drawChan(bigSvg, state.rows, lv, state.period);
+          chartApi = drawKline(bigSvg, state.rows, state.period, null, lv);
           return;
         }
         showChanNote(false);
