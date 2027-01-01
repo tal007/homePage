@@ -8,6 +8,7 @@
  *   window.TLKlineModal.close();
  *   window.TLKlineModal.isOpen();
  *   window.TLKlineModal.setChanSource(fn);  // 可选：注册缠论数据源（返回 Promise<chan.json>），注册后当前股票有缠论数据时弹窗显示「K线 / 缠论」主图 Tab
+ *     缠论主图支持 日K / 周K / 30分 / 5分 4 个级别（levels.{day,week,m30,m5}，兼容旧版纯日K扁平结构）
  *
  * opts:
  *   code    股票代码（必填，6 位）
@@ -107,8 +108,10 @@
   var CW = 960, CH = 600, PL = 8, PR = 880, AXIS_Y = 594;
   var K_MAIN = {t: 14, b: 320}, K_VOL = {t: 336, b: 404}, K_MACD = {t: 422, b: 578};
   var I_MAIN = {t: 14, b: 430}, I_VOL = {t: 446, b: 578};
-  /* 缠论主图（日K，独立主图，不与均线/成交量/MACD/筹码峰叠加） */
+  /* 缠论主图（独立主图，不与均线/成交量/MACD/筹码峰叠加）：日K / 周K / 30分 / 5分 4 个级别 */
   var CHAN_VIEW = 120;
+  var CHAN_VIEW_BY_PERIOD = {day: 120, week: 120, '30': 160, '5': 200};
+  var CHAN_LEVEL_BY_PERIOD = {day: 'day', week: 'week', '30': 'm30', '5': 'm5'};
   var CH_MAIN = {t: 22, b: 556};
 
   /* ---------- 弹窗 DOM 引用（首次 open 时创建） ---------- */
@@ -863,30 +866,44 @@
     return {hover: hover, leave: leave};
   }
 
-  /* ---------- 缠论主图（日K + 笔/中枢/买卖点；数据来自 setChanSource 返回的 chan.json） ---------- */
-  function drawChan(svg, rows, chan) {
+  /* 缠论时间键：日/周K -> YYYY-MM-DD，分钟K -> YYYY-MM-DD HH:MM（与 chan.json 键一致） */
+  function chanKey(d) {
+    d = String(d == null ? '' : d);
+    if (d.length >= 16) return d.slice(0, 10) + ' ' + d.slice(11, 16);
+    return d.slice(0, 10);
+  }
+  function chanTs(k) {
+    if (!k) return NaN;
+    var t = Date.parse(k.length > 10 ? k.replace(' ', 'T') + ':00' : k + 'T00:00:00');
+    return isNaN(t) ? NaN : t;
+  }
+
+  /* ---------- 缠论主图（笔/中枢/买卖点；数据来自 setChanSource 返回的 chan.json，支持 4 个级别） ---------- */
+  function drawChan(svg, rows, chan, period) {
     while (svg.firstChild) svg.removeChild(svg.firstChild);
-    var view = rows.slice(-CHAN_VIEW), off = rows.length - view.length, n = view.length;
-    var dates = view.map(function (r) { return String(r.date || '').slice(0, 10); });
+    var viewLen = CHAN_VIEW_BY_PERIOD[period] || CHAN_VIEW;
+    var view = rows.slice(-viewLen), off = rows.length - view.length, n = view.length;
+    var dates = view.map(function (r) { return chanKey(r.date); });
     var idxByDate = {};
     dates.forEach(function (d, i) { idxByDate[d] = i; });
     function idxOf(d) {
-      d = String(d || '').slice(0, 10);
+      d = chanKey(d);
       if (Object.prototype.hasOwnProperty.call(idxByDate, d)) return idxByDate[d];
-      var best = 0, bd = Infinity, td = new Date(d).getTime();
+      var best = 0, bd = Infinity, td = chanTs(d);
+      if (isNaN(td)) return 0;
       for (var i = 0; i < n; i++) {
-        var dd = Math.abs(new Date(dates[i]).getTime() - td);
+        var dd = Math.abs(chanTs(dates[i]) - td);
         if (dd < bd) { bd = dd; best = i; }
       }
       return best;
     }
     var firstDate = dates[0], lastDate = dates[n - 1];
-    var bis = (chan.bi || []).filter(function (b) { return String(b.end_date || '').slice(0, 10) >= firstDate; });
+    var bis = (chan.bi || []).filter(function (b) { return chanKey(b.end_date) >= firstDate; });
     var zss = (chan.zs || []).filter(function (z) {
-      return String(z.end_date || '').slice(0, 10) >= firstDate && String(z.begin_date || '').slice(0, 10) <= lastDate;
+      return chanKey(z.end_date) >= firstDate && chanKey(z.begin_date) <= lastDate;
     });
     var bsps = (chan.bsp || []).filter(function (p) {
-      var d = String(p.date || '').slice(0, 10);
+      var d = chanKey(p.date);
       return d >= firstDate && d <= lastDate && Object.prototype.hasOwnProperty.call(idxByDate, d);
     });
 
@@ -913,7 +930,7 @@
         svgText(svg, PR + 6, gy + 3.5, gv.toFixed(2), {fill: '#737373', 'font-size': 10.5, 'font-family': 'monospace'});
       }
     }
-    svgText(svg, PL + 2, 14, '缠论主图 · 日K · 近' + n + '根', {fill: '#a3a3a3', 'font-size': 10, 'letter-spacing': 0.3});
+    svgText(svg, PL + 2, 14, '缠论主图 · ' + periodLabel(period) + ' · 近' + n + '根', {fill: '#a3a3a3', 'font-size': 10, 'letter-spacing': 0.3});
 
     var clipId = 'chan-clip-' + Math.random().toString(36).slice(2, 8);
     var defs = svgEl(svg, 'defs', {});
@@ -960,7 +977,7 @@
     /* 买卖点：买红卖绿并标类型；未确认空心虚线三角 + 标签带 ? */
     var bspGroup = svgEl(svg, 'g', {'pointer-events': 'none'});
     bsps.forEach(function (p) {
-      var i = idxByDate[String(p.date || '').slice(0, 10)];
+      var i = idxByDate[chanKey(p.date)];
       var x = cx(i), r = view[i];
       var col = p.is_buy ? '#d92d20' : '#12805c';
       var s = 4.6;
@@ -1178,6 +1195,17 @@
     chanLoader = typeof loader === 'function' ? loader : null;
     chanData = null; chanPending = null;
   }
+  /* 当前股票在指定周期上的缠论级别数据；兼容旧版纯日K扁平结构（stock 直接带 bi/seg/zs/bsp） */
+  function chanLevelData(period) {
+    var s = state.chan;
+    if (!s) return null;
+    if (s.levels) {
+      var lv = CHAN_LEVEL_BY_PERIOD[period];
+      var d = lv ? s.levels[lv] : null;
+      return (d && (d.bi || d.seg || d.zs || d.bsp)) ? d : null;
+    }
+    return (period === 'day' && (s.bi || s.seg || s.zs || s.bsp)) ? s : null;
+  }
   function loadChanData() {
     if (chanData) return Promise.resolve(chanData);
     if (!chanLoader) return Promise.resolve(null);
@@ -1204,16 +1232,31 @@
       state.chanSource = d && d.source ? String(d.source) : '';
       state.chanDate = d && d.date ? String(d.date) : '';
       state.chanStatus = s ? 'ready' : 'missing';
-      updateViewTabs();
       if (state.view === 'chan') {
         if (!s) {
+          /* 下一只没有缠论数据：回 K线视图，保留当前周期 */
           state.view = 'k';
           updateViewTabs();
           if (!loadingPeriod && (state.rows || state.intra)) redrawCurrentChart();
           return;
         }
-        if (state.period === 'day' && state.rows && !loadingPeriod) redrawCurrentChart();
-        else if (!loadingPeriod) loadPeriod(code, 'day');
+        if (!chanLevelData(state.period)) {
+          /* 当前周期没有该股缠论数据：有日K缠论就用日K，否则回 K线 */
+          if (chanLevelData('day')) {
+            loadPeriod(code, 'day');
+            updateViewTabs();
+            return;
+          }
+          state.view = 'k';
+          updateViewTabs();
+          if (!loadingPeriod && (state.rows || state.intra)) redrawCurrentChart();
+          return;
+        }
+      }
+      updateViewTabs();
+      if (state.view === 'chan') {
+        if (state.rows && !loadingPeriod) redrawCurrentChart();
+        else if (!loadingPeriod) loadPeriod(code, state.period);
       } else if (state.period === 'day' && state.rows && !loadingPeriod) {
         /* 缠论数据晚于K线到达且处于日K：仅刷新 Tab，不重绘 */
       }
@@ -1233,8 +1276,11 @@
     if (!chanNoteEl) return;
     chanNoteEl.classList.toggle('show', !!show);
     if (!show) { chanNoteEl.innerHTML = ''; return; }
-    var src = state.chanSource ? ' · <span class="k-chan-src">数据：' + esc(state.chanSource) + (state.chanDate ? '（' + esc(state.chanDate) + '）' : '') + '</span>' : '';
-    chanNoteEl.innerHTML = '<b>缠论主图 · 日K</b>：蓝线=笔，橙框=中枢，红=买点，绿=卖点（标类型）。' +
+    var lv = chanLevelData(state.period);
+    var srcText = (lv && lv.source) ? String(lv.source) : state.chanSource;
+    if (lv && lv.bars) srcText += ' · ' + lv.bars + '根';
+    var src = srcText ? ' · <span class="k-chan-src">数据：' + esc(srcText) + (state.chanDate ? '（' + esc(state.chanDate) + '）' : '') + '</span>' : '';
+    chanNoteEl.innerHTML = '<b>缠论主图 · ' + esc(periodLabel(state.period)) + '</b>：蓝线=笔，橙框=中枢，红=买点，绿=卖点（标类型）。' +
       '虚线/带?为未确认元素，会随新K线移动或消失，仅作结构观察，不作买卖依据。' + src;
   }
 
@@ -1251,14 +1297,22 @@
         else readoutEl.innerHTML = '<span class="lbl">该股暂无缠论数据</span>';
         return;
       }
-      if (state.period === 'day' && state.rows) {
-        showChanNote(true);
-        chartApi = drawChan(bigSvg, state.rows, state.chan);
+      var lv = chanLevelData(state.period);
+      if (!lv) {
+        /* 当前周期不支持缠论或该股无此级别数据：有日K缠论就切日K，否则回 K线 */
+        if (state.period !== 'day' && chanLevelData('day')) { loadPeriod(state.code, 'day'); return; }
+        state.view = 'k';
+        updateViewTabs();
+      } else {
+        if (state.rows && !loadingPeriod) {
+          showChanNote(true);
+          chartApi = drawChan(bigSvg, state.rows, lv, state.period);
+          return;
+        }
+        showChanNote(false);
+        if (!loadingPeriod && state.code) loadPeriod(state.code, state.period);
         return;
       }
-      showChanNote(false);
-      if (!loadingPeriod && state.code) loadPeriod(state.code, 'day');
-      return;
     }
     showChanNote(false);
     if (state.period === 'intra') {
@@ -1455,9 +1509,10 @@
       b.addEventListener('click', function () {
         if (!state.code) return;
         var p = b.dataset.period;
-        /* 缠论视图下点周期：先回 K线视图（缠论主图仅支持日K） */
+        /* 缠论视图下：日K/周K/30分/5分且该股有该级别数据 -> 留在缠论并重绘；
+           分时/1分/15分/60分/月K（或不支持/无数据）-> 自动切回普通 K线并显示该周期 */
         var fromChan = state.view === 'chan';
-        if (fromChan) { state.view = 'k'; updateViewTabs(); }
+        if (fromChan && !chanLevelData(p)) { state.view = 'k'; updateViewTabs(); }
         /* 当前周期已加载/加载中不重复请求；上次加载失败时再点当前标签即重试 */
         if (p === state.period && (chartApi || loadingPeriod === p)) {
           if (fromChan && !loadingPeriod) redrawCurrentChart();
@@ -1468,7 +1523,7 @@
       });
     });
 
-    /* 主图 Tab：K线（默认，原有多周期+筹码峰）/ 缠论（独立日K缠论主图） */
+    /* 主图 Tab：K线（默认，原有多周期+筹码峰）/ 缠论（独立缠论主图，支持日K/周K/30分/5分） */
     viewTabEls.forEach(function (b) {
       b.addEventListener('click', function () {
         if (!state.code) return;
@@ -1478,8 +1533,14 @@
           if (!state.chan) return;
           state.view = 'chan';
           updateViewTabs();
-          if (state.period === 'day' && state.rows && !loadingPeriod) redrawCurrentChart();
-          else if (!loadingPeriod) loadPeriod(state.code, 'day');
+          if (!chanLevelData(state.period)) {
+            /* 当前在分时/1分/15分/60分/月K：切到默认日K并高亮日K */
+            if (!chanLevelData('day')) { state.view = 'k'; updateViewTabs(); return; }
+            loadPeriod(state.code, 'day');
+            return;
+          }
+          if (state.rows && !loadingPeriod) redrawCurrentChart();
+          else if (!loadingPeriod) loadPeriod(state.code, state.period);
         } else {
           state.view = 'k';
           updateViewTabs();
