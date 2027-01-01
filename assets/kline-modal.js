@@ -1194,6 +1194,7 @@
     var code = state.code, seq = ++chanSeq;
     state.chan = null; state.chanSource = ''; state.chanDate = '';
     state.chanStatus = chanLoader ? 'loading' : 'none';
+    if (!chanLoader && state.view === 'chan') state.view = 'k';
     updateViewTabs();
     if (!chanLoader) return;
     loadChanData().then(function (d) {
@@ -1221,7 +1222,6 @@
   function updateViewTabs() {
     if (!viewTabsEl) return;
     var has = state.chanStatus === 'ready' && !!state.chan;
-    if (!has && state.view === 'chan') state.view = 'k';
     viewTabsEl.classList.toggle('show', has);
     viewTabEls.forEach(function (b) {
       var on = b.dataset.view === state.view;
