@@ -7,6 +7,7 @@
  *   打开：window.TLKlineModal.open({ code: '002101', name: '广东鸿图', list: [...], index: 0, period: 'day' });
  *   window.TLKlineModal.close();
  *   window.TLKlineModal.isOpen();
+ *   window.TLKlineModal.setChanSource(fn);  // 可选：注册缠论数据源（返回 Promise<chan.json>），注册后当前股票有缠论数据时弹窗显示「K线 / 缠论」主图 Tab
  *
  * opts:
  *   code    股票代码（必填，6 位）
@@ -88,9 +89,17 @@
     '.k-chart-wrap{overflow-x:auto;margin-top:6px;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none}',
     '.big-k{width:100%;min-width:640px;height:auto;aspect-ratio:960/600;display:block;touch-action:none;user-select:none;-webkit-user-select:none}',
     '.k-modal-note{color:#a3a3a3;font-size:12px;margin-top:2px;line-height:1.6}',
+    '.k-view-tabs{display:none;gap:2px;margin-top:12px;background:#f4f4f1;border-radius:999px;padding:3px;width:max-content;max-width:100%}',
+    '.k-view-tabs.show{display:inline-flex}',
+    '.k-view-tabs .k-tab{padding:4px 16px;font-size:13px}',
+    '.k-view-tabs .k-tab.on{background:#171717;color:#fff}',
+    '.k-chan-note{display:none;color:#737373;font-size:12px;margin-top:4px;line-height:1.6;background:#faf9f6;border:1px solid #eeeeea;border-radius:10px;padding:6px 10px}',
+    '.k-chan-note.show{display:block}',
+    '.k-chan-note b{color:#262626;font-weight:600}',
+    '.k-chan-note .k-chan-src{color:#a3a3a3}',
     '.k-modal-card::-webkit-scrollbar,.k-modal-readout::-webkit-scrollbar,.k-modal-legend::-webkit-scrollbar,.k-modal-cyq::-webkit-scrollbar,.k-chart-wrap::-webkit-scrollbar{display:none;width:0;height:0}',
     /* 手机端覆盖必须放在所有默认规则之后，否则同优先级会被后面的 .k-chart-wrap / .big-k 等默认样式覆盖 */
-    '@media (max-width:640px){.k-modal-card{width:96vw;max-height:94vh;padding:12px 12px 10px;border-radius:14px}.k-modal-head{grid-template-columns:minmax(24px,1fr) auto minmax(24px,1fr);gap:4px}.k-modal-nav{gap:5px}.k-nav-btn{width:28px;height:28px;font-size:16px}.k-modal-title{font-size:16px}.k-modal-code{font-size:11px}.k-modal-count{font-size:11px;padding:0 6px}.k-modal-close{width:28px;height:28px;font-size:14px}.k-modal-tabs{flex-wrap:nowrap;overflow-x:auto;margin-top:8px;padding-bottom:6px;scrollbar-width:none}.k-tab{flex:0 0 auto;font-size:12px;padding:4px 10px}.k-modal-readout{font-size:11.5px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap;column-gap:2px}.k-modal-readout .v{font-size:11.5px}.k-modal-legend{font-size:11px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap}.k-modal-legend b{margin-right:8px;white-space:nowrap}.k-modal-cyq{font-size:11px;white-space:normal}.k-modal-cyq .v{font-size:11.5px}.k-modal-cyq .lbl{font-size:11px}.k-chart-wrap{overflow-x:hidden}.big-k{min-width:0;width:100%}}'
+    '@media (max-width:640px){.k-modal-card{width:96vw;max-height:94vh;padding:12px 12px 10px;border-radius:14px}.k-modal-head{grid-template-columns:minmax(24px,1fr) auto minmax(24px,1fr);gap:4px}.k-modal-nav{gap:5px}.k-nav-btn{width:28px;height:28px;font-size:16px}.k-modal-title{font-size:16px}.k-modal-code{font-size:11px}.k-modal-count{font-size:11px;padding:0 6px}.k-modal-close{width:28px;height:28px;font-size:14px}.k-modal-tabs{flex-wrap:nowrap;overflow-x:auto;margin-top:8px;padding-bottom:6px;scrollbar-width:none}.k-tab{flex:0 0 auto;font-size:12px;padding:4px 10px}.k-modal-readout{font-size:11.5px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap;column-gap:2px}.k-modal-readout .v{font-size:11.5px}.k-modal-legend{font-size:11px;white-space:normal;overflow-x:visible;display:flex;flex-wrap:wrap}.k-modal-legend b{margin-right:8px;white-space:nowrap}.k-modal-cyq{font-size:11px;white-space:normal}.k-modal-cyq .v{font-size:11.5px}.k-modal-cyq .lbl{font-size:11px}.k-chart-wrap{overflow-x:hidden}.big-k{min-width:0;width:100%}.k-view-tabs{margin-top:8px;padding:2px}.k-view-tabs .k-tab{padding:4px 12px;font-size:12px}.k-chan-note{font-size:11px;padding:6px 8px}}'
   ].join('\n');
 
   /* ---------- 图表常量 ---------- */
@@ -98,16 +107,24 @@
   var CW = 960, CH = 600, PL = 8, PR = 880, AXIS_Y = 594;
   var K_MAIN = {t: 14, b: 320}, K_VOL = {t: 336, b: 404}, K_MACD = {t: 422, b: 578};
   var I_MAIN = {t: 14, b: 430}, I_VOL = {t: 446, b: 578};
+  /* 缠论主图（日K，独立主图，不与均线/成交量/MACD/筹码峰叠加） */
+  var CHAN_VIEW = 120;
+  var CH_MAIN = {t: 22, b: 556};
 
   /* ---------- 弹窗 DOM 引用（首次 open 时创建） ---------- */
   var modal = null, modalCard = null, modalTitle = null, modalCode = null, modalCount = null;
   var navPrev = null, navNext = null, readoutEl = null, legendEl = null, cyqInfoEl = null, bigSvg = null, tabEls = [];
+  var viewTabsEl = null, viewTabEls = [], chanNoteEl = null;
 
   /* ---------- 弹窗状态 ---------- */
-  var state = {name: '', code: '', period: 'day', list: [], index: -1, rows: null, intra: null};
+  var state = {name: '', code: '', period: 'day', list: [], index: -1, rows: null, intra: null,
+    view: 'k', chan: null, chanStatus: 'none', chanSource: '', chanDate: ''};
   var loadSeq = 0;
   var chartApi = null;
   var loadingPeriod = '';
+
+  /* ---------- 缠论数据源（由宿主页面通过 setChanSource 注册，未注册则不显示缠论 Tab） ---------- */
+  var chanLoader = null, chanData = null, chanPending = null, chanSeq = 0;
 
   /* ---------- 数据缓存 ---------- */
   var bigCache = {};
@@ -846,6 +863,167 @@
     return {hover: hover, leave: leave};
   }
 
+  /* ---------- 缠论主图（日K + 笔/中枢/买卖点；数据来自 setChanSource 返回的 chan.json） ---------- */
+  function drawChan(svg, rows, chan) {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var view = rows.slice(-CHAN_VIEW), off = rows.length - view.length, n = view.length;
+    var dates = view.map(function (r) { return String(r.date || '').slice(0, 10); });
+    var idxByDate = {};
+    dates.forEach(function (d, i) { idxByDate[d] = i; });
+    function idxOf(d) {
+      d = String(d || '').slice(0, 10);
+      if (Object.prototype.hasOwnProperty.call(idxByDate, d)) return idxByDate[d];
+      var best = 0, bd = Infinity, td = new Date(d).getTime();
+      for (var i = 0; i < n; i++) {
+        var dd = Math.abs(new Date(dates[i]).getTime() - td);
+        if (dd < bd) { bd = dd; best = i; }
+      }
+      return best;
+    }
+    var firstDate = dates[0], lastDate = dates[n - 1];
+    var bis = (chan.bi || []).filter(function (b) { return String(b.end_date || '').slice(0, 10) >= firstDate; });
+    var zss = (chan.zs || []).filter(function (z) {
+      return String(z.end_date || '').slice(0, 10) >= firstDate && String(z.begin_date || '').slice(0, 10) <= lastDate;
+    });
+    var bsps = (chan.bsp || []).filter(function (p) {
+      var d = String(p.date || '').slice(0, 10);
+      return d >= firstDate && d <= lastDate && Object.prototype.hasOwnProperty.call(idxByDate, d);
+    });
+
+    var hi = -Infinity, lo = Infinity;
+    view.forEach(function (r) { if (r.high > hi) hi = r.high; if (r.low < lo) lo = r.low; });
+    zss.forEach(function (z) { if (z.high > hi) hi = z.high; if (z.low < lo) lo = z.low; });
+    var pad = ((hi - lo) || hi * 0.01 || 1) * 0.07;
+    hi += pad; lo -= pad;
+    var span = (hi - lo) || 1;
+    var y = function (v) { return CH_MAIN.t + (hi - v) / span * (CH_MAIN.b - CH_MAIN.t); };
+    var step = (PR - PL) / n;
+    var cx = function (i) { return PL + step * (i + 0.5); };
+    var bw = Math.max(2.2, step * 0.62);
+    function xOfDate(d) {
+      var i = idxOf(d);
+      return cx(Math.max(0, Math.min(n - 1, i)));
+    }
+
+    /* 网格 + 右侧价格刻度 */
+    for (var k = 0; k <= 4; k++) {
+      var gv = hi - span * k / 4, gy = y(gv);
+      svgEl(svg, 'line', {x1: PL, x2: PR, y1: gy.toFixed(1), y2: gy.toFixed(1), stroke: '#efefec', 'stroke-width': 1});
+      if (k === 0 || k === 2 || k === 4) {
+        svgText(svg, PR + 6, gy + 3.5, gv.toFixed(2), {fill: '#737373', 'font-size': 10.5, 'font-family': 'monospace'});
+      }
+    }
+    svgText(svg, PL + 2, 14, '缠论主图 · 日K · 近' + n + '根', {fill: '#a3a3a3', 'font-size': 10, 'letter-spacing': 0.3});
+
+    var clipId = 'chan-clip-' + Math.random().toString(36).slice(2, 8);
+    var defs = svgEl(svg, 'defs', {});
+    var clip = svgEl(defs, 'clipPath', {id: clipId});
+    svgEl(clip, 'rect', {x: PL, y: CH_MAIN.t, width: PR - PL, height: CH_MAIN.b - CH_MAIN.t});
+
+    /* 中枢（底层）：橙色半透明框，未确认虚线框 */
+    var zsGroup = svgEl(svg, 'g', {'clip-path': 'url(#' + clipId + ')', 'pointer-events': 'none'});
+    zss.forEach(function (z) {
+      var i1 = idxOf(z.begin_date), i2 = idxOf(z.end_date);
+      if (i2 < i1) { var tmp = i1; i1 = i2; i2 = tmp; }
+      var x1 = Math.max(PL, cx(i1) - step * 0.5), x2 = Math.min(PR, cx(i2) + step * 0.5);
+      var yt = y(Math.max(z.high, z.low)), yb = y(Math.min(z.high, z.low));
+      var attrs = {x: x1.toFixed(1), y: Math.min(yt, yb).toFixed(1), width: Math.max(1, x2 - x1).toFixed(1),
+        height: Math.max(1, Math.abs(yb - yt)).toFixed(1),
+        fill: z.is_sure ? 'rgba(232,161,58,0.14)' : 'rgba(232,161,58,0.07)', stroke: '#e8a13a', 'stroke-width': 1.2};
+      if (!z.is_sure) attrs['stroke-dasharray'] = '5 3';
+      svgEl(zsGroup, 'rect', attrs);
+      if (x2 - x1 > 64) {
+        svgText(zsGroup, x1 + 4, Math.min(yt, yb) + 12, '中枢' + (z.is_sure ? '' : '?'),
+          {fill: '#b8730e', 'font-size': 10, 'font-weight': 700});
+      }
+    });
+
+    /* 日K蜡烛（干净主图：不叠均线/成交量/MACD/筹码峰） */
+    view.forEach(function (r, i) {
+      var x = cx(i), color = r.close >= r.open ? '#d92d20' : '#12805c';
+      svgEl(svg, 'line', {x1: x.toFixed(1), x2: x.toFixed(1), y1: y(r.high).toFixed(1), y2: y(r.low).toFixed(1), stroke: color, 'stroke-width': 1.2});
+      var yo = y(r.open), yc = y(r.close);
+      svgEl(svg, 'rect', {x: (x - bw / 2).toFixed(1), width: bw.toFixed(1), y: Math.min(yo, yc).toFixed(1),
+        height: Math.max(1.2, Math.abs(yo - yc)).toFixed(1), fill: color});
+    });
+
+    /* 笔：蓝线；未确认虚线 */
+    var biGroup = svgEl(svg, 'g', {'clip-path': 'url(#' + clipId + ')', 'pointer-events': 'none'});
+    bis.forEach(function (b) {
+      var attrs = {x1: xOfDate(b.begin_date).toFixed(1), y1: y(b.begin_price).toFixed(1),
+        x2: xOfDate(b.end_date).toFixed(1), y2: y(b.end_price).toFixed(1),
+        stroke: '#2563eb', 'stroke-width': b.is_sure ? 1.7 : 1.5, 'stroke-linecap': 'round'};
+      if (!b.is_sure) attrs['stroke-dasharray'] = '5 4';
+      svgEl(biGroup, 'line', attrs);
+    });
+
+    /* 买卖点：买红卖绿并标类型；未确认空心虚线三角 + 标签带 ? */
+    var bspGroup = svgEl(svg, 'g', {'pointer-events': 'none'});
+    bsps.forEach(function (p) {
+      var i = idxByDate[String(p.date || '').slice(0, 10)];
+      var x = cx(i), r = view[i];
+      var col = p.is_buy ? '#d92d20' : '#12805c';
+      var s = 4.6;
+      var ay = p.is_buy ? y(r.low) + 7 : y(r.high) - 7;
+      var tri = p.is_buy
+        ? x.toFixed(1) + ',' + ay.toFixed(1) + ' ' + (x - s).toFixed(1) + ',' + (ay + s * 1.6).toFixed(1) + ' ' + (x + s).toFixed(1) + ',' + (ay + s * 1.6).toFixed(1)
+        : x.toFixed(1) + ',' + ay.toFixed(1) + ' ' + (x - s).toFixed(1) + ',' + (ay - s * 1.6).toFixed(1) + ' ' + (x + s).toFixed(1) + ',' + (ay - s * 1.6).toFixed(1);
+      var tAttrs = {points: tri, fill: p.is_sure ? col : '#fff', stroke: col, 'stroke-width': 1.4, 'stroke-linejoin': 'round'};
+      if (!p.is_sure) tAttrs['stroke-dasharray'] = '2 1.6';
+      svgEl(bspGroup, 'polygon', tAttrs);
+      var label = (p.is_buy ? '买' : '卖') + String(p.type == null ? '' : p.type) + (p.is_sure ? '' : '?');
+      var anchor = i <= 2 ? 'start' : (i >= n - 3 ? 'end' : 'middle');
+      var lx = i <= 2 ? x - s : (i >= n - 3 ? x + s : x);
+      var ly = p.is_buy ? ay + s * 1.6 + 11 : ay - s * 1.6 - 4;
+      if (ly > CH_MAIN.b - 2) ly = CH_MAIN.b - 2;
+      if (ly < CH_MAIN.t + 10) ly = CH_MAIN.t + 10;
+      svgText(bspGroup, lx, ly, label, {fill: col, 'font-size': 10.5, 'font-weight': 700, 'text-anchor': anchor,
+        'paint-order': 'stroke', stroke: '#fff', 'stroke-width': 3, 'stroke-linejoin': 'round'});
+    });
+
+    /* 日期轴 */
+    svgText(svg, PL, AXIS_Y, axisDate(view[0].date), {fill: '#a3a3a3', 'font-size': 10.5});
+    svgText(svg, (PL + PR) / 2, AXIS_Y, axisDate(view[Math.floor(n / 2)].date), {fill: '#a3a3a3', 'font-size': 10.5, 'text-anchor': 'middle'});
+    svgText(svg, PR, AXIS_Y, axisDate(view[n - 1].date), {fill: '#a3a3a3', 'font-size': 10.5, 'text-anchor': 'end'});
+
+    /* 十字线 + 读数 */
+    var crossX = svgEl(svg, 'line', {x1: 0, x2: 0, y1: CH_MAIN.t, y2: CH_MAIN.b, stroke: '#9ca3af', 'stroke-width': 1, 'stroke-dasharray': '3 3', visibility: 'hidden', 'pointer-events': 'none'});
+    var crossY = svgEl(svg, 'line', {x1: PL, x2: PR, y1: 0, y2: 0, stroke: '#9ca3af', 'stroke-width': 1, 'stroke-dasharray': '3 3', visibility: 'hidden', 'pointer-events': 'none'});
+    var crossTag = svgText(svg, PR + 6, 0, '', {fill: '#171717', 'font-size': 10.5, 'font-family': 'monospace', 'font-weight': 700, visibility: 'hidden', 'paint-order': 'stroke', stroke: '#fff', 'stroke-width': 3, 'stroke-linejoin': 'round', 'pointer-events': 'none'});
+
+    var buyCnt = bsps.filter(function (p) { return p.is_buy; }).length;
+    var sellCnt = bsps.length - buyCnt;
+    function showBar(i) {
+      var r = view[i], gi = off + i;
+      var pc = gi > 0 ? rows[gi - 1].close : r.open;
+      var pct = pc > 0 ? (r.close - pc) / pc * 100 : 0;
+      var amp = pc > 0 ? (r.high - r.low) / pc * 100 : 0;
+      var pcls = pct >= 0 ? 'up' : 'dn';
+      readoutEl.innerHTML = rv('时间', esc(rdDate(r.date))) + rv('收', f2(r.close), pcls) +
+        rv('涨跌', signPct(pct), pcls) + rv('开', f2(r.open)) + rv('高', f2(r.high)) + rv('低', f2(r.low)) +
+        rv('振幅', amp.toFixed(2) + '%');
+      legendEl.innerHTML = lg('#2563eb', '笔', bis.length) + lg('#e8a13a', '中枢', zss.length) +
+        lg('#d92d20', '买点', buyCnt) + lg('#12805c', '卖点', sellCnt);
+    }
+    function cross(i) {
+      var x = cx(i), yy = y(view[i].close);
+      crossX.setAttribute('x1', x.toFixed(1)); crossX.setAttribute('x2', x.toFixed(1)); crossX.setAttribute('visibility', 'visible');
+      crossY.setAttribute('y1', yy.toFixed(1)); crossY.setAttribute('y2', yy.toFixed(1)); crossY.setAttribute('visibility', 'visible');
+      crossTag.setAttribute('y', (yy + 3.5).toFixed(1)); crossTag.textContent = f2(view[i].close); crossTag.setAttribute('visibility', 'visible');
+    }
+    function leave() {
+      crossX.setAttribute('visibility', 'hidden'); crossY.setAttribute('visibility', 'hidden'); crossTag.setAttribute('visibility', 'hidden');
+      showBar(n - 1);
+    }
+    function hover(px) {
+      if (px < PL || px > PR) { leave(); return; }
+      var i = Math.max(0, Math.min(n - 1, Math.floor((px - PL) / step)));
+      showBar(i); cross(i);
+    }
+    showBar(n - 1);
+    return {hover: hover, leave: leave};
+  }
+
   /* ---------- 分时 chart (price + avg + prev close + volume) ---------- */
   function drawIntraday(svg, data) {
     while (svg.firstChild) svg.removeChild(svg.firstChild);
@@ -995,9 +1173,94 @@
     });
   }
 
+  /* 缠论视图的公共开关：主图 Tab 显隐、图注、按股票取缠论数据 */
+  function setChanSource(loader) {
+    chanLoader = typeof loader === 'function' ? loader : null;
+    chanData = null; chanPending = null;
+  }
+  function loadChanData() {
+    if (chanData) return Promise.resolve(chanData);
+    if (!chanLoader) return Promise.resolve(null);
+    if (!chanPending) {
+      chanPending = Promise.resolve().then(chanLoader).then(function (d) {
+        if (d && d.stocks) chanData = d;
+        chanPending = null;
+        return chanData;
+      }).catch(function () { chanPending = null; return null; });
+    }
+    return chanPending;
+  }
+  function syncChanForStock() {
+    var code = state.code, seq = ++chanSeq;
+    state.chan = null; state.chanSource = ''; state.chanDate = '';
+    state.chanStatus = chanLoader ? 'loading' : 'none';
+    updateViewTabs();
+    if (!chanLoader) return;
+    loadChanData().then(function (d) {
+      if (seq !== chanSeq || !isOpen() || state.code !== code) return;
+      var s = d && d.stocks ? d.stocks[code] || null : null;
+      state.chan = s;
+      state.chanSource = d && d.source ? String(d.source) : '';
+      state.chanDate = d && d.date ? String(d.date) : '';
+      state.chanStatus = s ? 'ready' : 'missing';
+      updateViewTabs();
+      if (state.view === 'chan') {
+        if (!s) {
+          state.view = 'k';
+          updateViewTabs();
+          if (!loadingPeriod && (state.rows || state.intra)) redrawCurrentChart();
+          return;
+        }
+        if (state.period === 'day' && state.rows && !loadingPeriod) redrawCurrentChart();
+        else if (!loadingPeriod) loadPeriod(code, 'day');
+      } else if (state.period === 'day' && state.rows && !loadingPeriod) {
+        /* 缠论数据晚于K线到达且处于日K：仅刷新 Tab，不重绘 */
+      }
+    });
+  }
+  function updateViewTabs() {
+    if (!viewTabsEl) return;
+    var has = state.chanStatus === 'ready' && !!state.chan;
+    if (!has && state.view === 'chan') state.view = 'k';
+    viewTabsEl.classList.toggle('show', has);
+    viewTabEls.forEach(function (b) {
+      var on = b.dataset.view === state.view;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  }
+  function showChanNote(show) {
+    if (!chanNoteEl) return;
+    chanNoteEl.classList.toggle('show', !!show);
+    if (!show) { chanNoteEl.innerHTML = ''; return; }
+    var src = state.chanSource ? ' · <span class="k-chan-src">数据：' + esc(state.chanSource) + (state.chanDate ? '（' + esc(state.chanDate) + '）' : '') + '</span>' : '';
+    chanNoteEl.innerHTML = '<b>缠论主图 · 日K</b>：蓝线=笔，橙框=中枢，红=买点，绿=卖点（标类型）。' +
+      '虚线/带?为未确认元素，会随新K线移动或消失，仅作结构观察，不作买卖依据。' + src;
+  }
+
   /* 按当前 state 重绘主图（日K 默认带筹码峰；筹码数据到达后也走这里） */
   function redrawCurrentChart() {
     if (!isOpen()) return;
+    if (state.view === 'chan') {
+      hideCyqInfo();
+      if (!state.chan) {
+        while (bigSvg.firstChild) bigSvg.removeChild(bigSvg.firstChild);
+        chartApi = null;
+        showChanNote(true);
+        if (state.chanStatus === 'loading') readoutEl.innerHTML = '<span class="lbl">缠论数据加载中…</span>';
+        else readoutEl.innerHTML = '<span class="lbl">该股暂无缠论数据</span>';
+        return;
+      }
+      if (state.period === 'day' && state.rows) {
+        showChanNote(true);
+        chartApi = drawChan(bigSvg, state.rows, state.chan);
+        return;
+      }
+      showChanNote(false);
+      if (!loadingPeriod && state.code) loadPeriod(state.code, 'day');
+      return;
+    }
+    showChanNote(false);
     if (state.period === 'intra') {
       hideCyqInfo();
       if (state.intra) chartApi = drawIntraday(bigSvg, state.intra);
@@ -1047,6 +1310,7 @@
     modal.classList.remove('open');
     document.body.style.overflow = '';
     loadSeq++;
+    chanSeq++;
     chartApi = null;
     loadingPeriod = '';
   }
@@ -1074,6 +1338,7 @@
     state.name = s.name; state.code = s.code;
     renderNav();
     if (modalCard) modalCard.scrollTop = 0;
+    syncChanForStock();
     loadPeriod(s.code, state.period || 'day');
   }
 
@@ -1086,6 +1351,7 @@
     state.intra = null;
     setActiveTab(period);
     hideCyqInfo();
+    showChanNote(false);
     readoutEl.innerHTML = '<span class="lbl">加载中…</span>';
     legendEl.innerHTML = '';
     while (bigSvg.firstChild) bigSvg.removeChild(bigSvg.firstChild);
@@ -1148,6 +1414,10 @@
       '<button class="k-nav-btn k-nav-next" type="button" aria-label="下一只股票" title="下一只（→）">›</button>' +
       '</div>' +
       '<button class="k-modal-close" type="button" aria-label="关闭">&times;</button></div>' +
+      '<div class="k-view-tabs" role="tablist" aria-label="主图类型">' +
+      '<button class="k-tab on" type="button" role="tab" data-view="k" aria-selected="true">K线</button>' +
+      '<button class="k-tab" type="button" role="tab" data-view="chan" aria-selected="false">缠论</button>' +
+      '</div>' +
       '<div class="k-modal-tabs" role="tablist">' +
       PERIODS.map(function (p) { return '<button class="k-tab" type="button" role="tab" data-period="' + p.id + '">' + p.label + '</button>'; }).join('') +
       '</div>' +
@@ -1155,6 +1425,7 @@
       '<div class="k-modal-legend"></div>' +
       '<div class="k-modal-cyq"></div>' +
       '<div class="k-chart-wrap"><svg class="big-k" viewBox="0 0 960 600" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg></div>' +
+      '<div class="k-chan-note"></div>' +
       '<div class="k-modal-note">分时：腾讯（最新交易日 1 分钟） · 1–60分：新浪（不复权） · 日/周/月K：腾讯 / 东方财富，日K再兜底新浪（前复权） · 移动鼠标或手指拖动查看对应时点 · 日/周/月K筹码峰：东方财富日K+换手率本地推演（120日窗口）</div>' +
       '</div>';
     (document.body || document.documentElement).appendChild(modal);
@@ -1169,7 +1440,10 @@
     legendEl = modal.querySelector('.k-modal-legend');
     cyqInfoEl = modal.querySelector('.k-modal-cyq');
     bigSvg = modal.querySelector('.big-k');
-    tabEls = Array.prototype.slice.call(modal.querySelectorAll('.k-tab'));
+    tabEls = Array.prototype.slice.call(modal.querySelectorAll('.k-modal-tabs .k-tab'));
+    viewTabsEl = modal.querySelector('.k-view-tabs');
+    viewTabEls = Array.prototype.slice.call(modal.querySelectorAll('.k-view-tabs .k-tab'));
+    chanNoteEl = modal.querySelector('.k-chan-note');
 
     modal.querySelector('.k-modal-close').addEventListener('click', closeModal);
     modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
@@ -1181,9 +1455,38 @@
       b.addEventListener('click', function () {
         if (!state.code) return;
         var p = b.dataset.period;
+        /* 缠论视图下点周期：先回 K线视图（缠论主图仅支持日K） */
+        var fromChan = state.view === 'chan';
+        if (fromChan) { state.view = 'k'; updateViewTabs(); }
         /* 当前周期已加载/加载中不重复请求；上次加载失败时再点当前标签即重试 */
-        if (p === state.period && (chartApi || loadingPeriod === p)) return;
+        if (p === state.period && (chartApi || loadingPeriod === p)) {
+          if (fromChan && !loadingPeriod) redrawCurrentChart();
+          return;
+        }
+        if (fromChan && loadingPeriod === p) return;
         loadPeriod(state.code, p);
+      });
+    });
+
+    /* 主图 Tab：K线（默认，原有多周期+筹码峰）/ 缠论（独立日K缠论主图） */
+    viewTabEls.forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (!state.code) return;
+        var v = b.dataset.view;
+        if (v === state.view) return;
+        if (v === 'chan') {
+          if (!state.chan) return;
+          state.view = 'chan';
+          updateViewTabs();
+          if (state.period === 'day' && state.rows && !loadingPeriod) redrawCurrentChart();
+          else if (!loadingPeriod) loadPeriod(state.code, 'day');
+        } else {
+          state.view = 'k';
+          updateViewTabs();
+          if (loadingPeriod) return;
+          if (state.rows || state.intra) redrawCurrentChart();
+          else loadPeriod(state.code, state.period || 'day');
+        }
       });
     });
 
@@ -1240,17 +1543,20 @@
     if (cyqFailed[state.code]) delete cyqFailed[state.code];
     var period = (opts.period && PERIOD_IDS.indexOf(opts.period) >= 0) ? opts.period : 'day';
     state.period = period;
+    state.view = 'k';
 
     renderNav();
     modal.classList.add('open');
     document.body.style.overflow = 'hidden';
     if (modalCard) modalCard.scrollTop = 0;
+    syncChanForStock();
     loadPeriod(state.code, period);
   }
 
   window.TLKlineModal = {
     open: openModal,
     close: closeModal,
-    isOpen: isOpen
+    isOpen: isOpen,
+    setChanSource: setChanSource
   };
 })(window, document);
